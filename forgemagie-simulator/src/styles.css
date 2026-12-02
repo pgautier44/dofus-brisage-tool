@@ -882,6 +882,136 @@ section {
   color: var(--text-dim);
 }
 
+.nage-coach {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.nage-intro h3 {
+  margin-bottom: 4px;
+}
+
+.nage-advice-panel {
+  border-left: 3px solid var(--gold);
+  padding: 10px 14px;
+  background: var(--panel-alt);
+  border-radius: 6px;
+}
+
+.nage-step-badge {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-bottom: 4px;
+}
+
+.nage-puits-line {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.nage-rune-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+
+.nage-rune-card-title {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.nage-rune-name {
+  font-weight: 700;
+  color: var(--gold);
+  margin-bottom: 4px;
+}
+
+.nage-rune-probas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.8rem;
+}
+
+.nage-proba-good {
+  color: var(--critique);
+}
+
+.nage-proba-mid {
+  color: var(--neutre);
+}
+
+.nage-proba-bad {
+  color: var(--echec);
+}
+
+.nage-no-rune {
+  color: var(--danger);
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.nage-reason {
+  margin: 6px 0;
+  font-size: 0.85rem;
+}
+
+.nage-alternatives-title {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  margin: 8px 0 4px;
+}
+
+.nage-warning {
+  color: var(--danger);
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+.nage-record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.nage-journal {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nage-journal-entry {
+  border-left: 2px solid var(--border);
+  padding-left: 8px;
+}
+
+.nage-journal-passee {
+  border-left-color: var(--critique);
+}
+
+.nage-journal-passee_avec_perte {
+  border-left-color: var(--neutre);
+}
+
+.nage-journal-echec {
+  border-left-color: var(--echec);
+}
+
 .calibration-guide-details {
   margin-bottom: 10px;
 }

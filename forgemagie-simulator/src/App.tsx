@@ -7,11 +7,12 @@ import { Gauges } from './components/Gauges';
 import { HistoryTab } from './components/HistoryTab';
 import { Journal } from './components/Journal';
 import { LiveCoach } from './components/LiveCoach';
+import { NageanneauCoach } from './components/NageanneauCoach';
 import { ObjectivesPanel } from './components/ObjectivesPanel';
 import { RuneGrid } from './components/RuneGrid';
 import { useSimulatorSession } from './hooks/useSimulatorSession';
 
-type Tab = 'entrainement' | 'estimation' | 'historique' | 'direct';
+type Tab = 'entrainement' | 'estimation' | 'historique' | 'direct' | 'nageanneau';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('entrainement');
@@ -20,8 +21,10 @@ export function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1>Simulateur de forgemagie — Exo PA</h1>
-        <p className="app-subtitle">Anneau Cérémonial du Seigneur des Rats (niveau 131)</p>
+        <h1>Simulateur de forgemagie</h1>
+        <p className="app-subtitle">
+          {tab === 'nageanneau' ? 'Nageanneau (niveau 136) — exo PM' : 'Anneau Cérémonial du Seigneur des Rats (niveau 131) — exo PA'}
+        </p>
         <nav className="tabs">
           <button className={tab === 'entrainement' ? 'active' : ''} onClick={() => setTab('entrainement')}>
             Entraînement
@@ -34,6 +37,9 @@ export function App() {
           </button>
           <button className={tab === 'direct' ? 'active' : ''} onClick={() => setTab('direct')}>
             Coach en direct
+          </button>
+          <button className={tab === 'nageanneau' ? 'active' : ''} onClick={() => setTab('nageanneau')}>
+            Nageanneau (PM)
           </button>
         </nav>
       </header>
@@ -76,6 +82,8 @@ export function App() {
         {tab === 'historique' && <HistoryTab />}
 
         {tab === 'direct' && <LiveCoach goals={session.goals} />}
+
+        {tab === 'nageanneau' && <NageanneauCoach />}
       </main>
     </div>
   );
