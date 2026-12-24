@@ -1,0 +1,137 @@
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, effectiveFamiliers, formatKamas } from './familiers-domain.mjs';
+
+describe('parsePrix', () => {
+  const cas = [
+    ['5 300 000', 5300000],
+    ['5.300.000', 5300000],
+    ['5,3M', 5300000],
+    ['5M3', 5300000],
+    ['300k', 300000],
+    ['8 026 931', 8026931],
+    ['1600000', 1600000],
+  ];
+  for (const [entree, attendu] of cas) {
+    test(`"${entree}" -> ${attendu}`, () => {
+      const { valeur, erreur } = parsePrix(entree);
+      assert.equal(erreur, undefined, erreur);
+      assert.equal(valeur, attendu);
+    });
+  }
+
+  test('refuse un prix négatif', () => {
+    const { erreur } = parsePrix('-500');
+    assert.ok(erreur);
+  });
+
+  test('refuse un texte illisible', () => {
+    const { erreur } = parsePrix('abc');
+    assert.ok(erreur);
+  });
+
+  test('refuse une chaîne vide', () => {
+    const { erreur } = parsePrix('');
+    assert.ok(erreur);
+  });
+});
+
+describe('normalizeNom', () => {
+  test('ignore accents, casse et espaces multiples', () => {
+    assert.equal(normalizeNom('Écharpe  Dorée'), 'echarpe doree');
+    assert.equal(normalizeNom('kokulte'), normalizeNom('Kokulte'));
+  });
+});
+
+describe('parseCollage', () => {
+  const familiers = [{ nom: 'Kokulte' }, { nom: 'Balafreux' }];
+
+  test('reconnaît "Nom Prix" malgré accents/casse', () => {
+    const { reconnues, nonReconnues } = parseCollage('kokulte 8 026 931\nBALAFREUX 300k', familiers);
+    assert.equal(reconnues.length, 2);
+    assert.equal(nonReconnues.length, 0);
+    assert.equal(reconnues[0].familier.nom, 'Kokulte');
+    assert.equal(reconnues[0].prix, 8026931);
+    assert.equal(reconnues[1].prix, 300000);
+  });
+
+  test('signale les lignes non reconnues (nom absent du catalogue)', () => {
+    const { reconnues, nonReconnues } = parseCollage('Inconnu 5000\nKokulte 100', familiers);
+    assert.equal(reconnues.length, 1);
+    assert.equal(nonReconnues.length, 1);
+    assert.equal(nonReconnues[0], 'Inconnu 5000');
+  });
+});
+
+describe('allEffectiveResources', () => {
+  const catalogue = [{ nom: 'Test', type: 'Os', niveau: 50, monstre: true, xp: 10, lot: 5, prixLot: 100, datePrix: '2026-01-01' }];
+
+  test('sans override, renvoie les valeurs du catalogue', () => {
+    const [r] = allEffectiveResources(catalogue, []);
+    assert.equal(r.prixLot, 100);
+    assert.equal(r.indisponible, false);
+    assert.equal(r.stock, null);
+  });
+
+  test('un override de prix confirmé récent prime sur le catalogue', () => {
+    const now = Date.now();
+    const overrides = [{ id: 'Test', prixLot: 250, confirmedAt: new Date(now).toISOString() }];
+    const [r] = allEffectiveResources(catalogue, overrides, now);
+    assert.equal(r.prixLot, 250);
+    assert.equal(r.confirmed, true);
+  });
+
+  test('indisponible expire après 24h', () => {
+    const now = Date.now();
+    const vieux = new Date(now - 25 * 60 * 60 * 1000).toISOString();
+    const overrides = [{ id: 'Test', indisponible: true, indisponibleAt: vieux }];
+    const [r] = allEffectiveResources(catalogue, overrides, now);
+    assert.equal(r.indisponible, false);
+  });
+
+  test('indisponible actif dans les 24h', () => {
+    const now = Date.now();
+    const recent = new Date(now - 1000).toISOString();
+    const overrides = [{ id: 'Test', indisponible: true, indisponibleAt: recent }];
+    const [r] = allEffectiveResources(catalogue, overrides, now);
+    assert.equal(r.indisponible, true);
+  });
+});
+
+describe('effectiveFamiliers', () => {
+  const catalogue = [{ nom: 'Kokulte', prixMoyen: 100, releveLe: '2026-01-01', annonces: [{ niveau: 0, prix: 10 }, { niveau: null, prix: 20 }] }];
+
+  test('une correction de niveau sur une annonce "capture" (niveau null) est appliquée', () => {
+    const overrides = [{ id: 'Kokulte#1', familierNom: 'Kokulte', niveau: 70, prix: 20 }];
+    const [f] = effectiveFamiliers(catalogue, overrides, []);
+    assert.equal(f.annonces[1].niveau, 70);
+    assert.equal(f.annonces[0].niveau, 0); // inchangée
+  });
+
+  test('une annonce ajoutée par l\'utilisateur (id non catalogué) s\'ajoute à la liste', () => {
+    const overrides = [{ id: 'nouvelle-1', familierNom: 'Kokulte', niveau: 50, prix: 999 }];
+    const [f] = effectiveFamiliers(catalogue, overrides, []);
+    assert.equal(f.annonces.length, 3);
+    assert.ok(f.annonces.some((a) => a.niveau === 50 && a.prix === 999));
+  });
+
+  test('favori et prixMoyen peuvent être écrasés par familierMeta', () => {
+    const meta = [{ id: 'Kokulte', favori: true, prixMoyen: 12345 }];
+    const [f] = effectiveFamiliers(catalogue, [], meta);
+    assert.equal(f.favori, true);
+    assert.equal(f.prixMoyen, 12345);
+  });
+});
+
+describe('formatKamas', () => {
+  test('formate en séparateurs français (milliers, sans décimale)', () => {
+    const formate = formatKamas(1763155);
+    assert.equal(formate.replace(/[\s\u00a0\u202f]/g, ''), '1763155');
+    assert.equal(formate.includes('.'), false);
+  });
+  test('tiret pour null/undefined/NaN', () => {
+    assert.equal(formatKamas(null), '—');
+    assert.equal(formatKamas(undefined), '—');
+    assert.equal(formatKamas(NaN), '—');
+  });
+});

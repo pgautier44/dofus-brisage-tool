@@ -1,0 +1,551 @@
+import { planNourriture, operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs';
+import {
+  normalizeNom, parsePrix, parseCollage, formatKamas,
+  allEffectiveResources, calcReadyResources, effectiveFamiliers,
+  seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
+  SALE_STALE_MS,
+} from './familiers-domain.mjs';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs';
+
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const state = {
+  catalogue: null,
+  data: null,
+  view: 'classement',
+  selectedFamilierNom: null,
+  activeAchatId: null,
+  resPage: 50,
+  filters: { search: '', bonus: '', type: '', budget: null, favoris: false },
+  resFilters: { search: '', type: '', niveauMin: null, sort: 'nom' },
+};
+
+// ---------- utilitaires DOM ----------
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+function h(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; }
+function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+function showModal(innerHtml) {
+  $('#fam-modal-box').innerHTML = innerHtml;
+  $('#fam-modal-overlay').classList.remove('hidden');
+}
+function closeModal() { $('#fam-modal-overlay').classList.add('hidden'); }
+$('#fam-modal-overlay').addEventListener('click', (e) => { if (e.target.id === 'fam-modal-overlay') closeModal(); });
+
+// ---------- persistance ----------
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const { ok } = await saveFamiliersData(supabaseClient, state.data);
+    if (!ok) alert("Impossible d'enregistrer : vérifie ta connexion internet.");
+  }, 400);
+}
+
+function upsertById(arr, id, patch, extra = {}) {
+  const now = new Date().toISOString();
+  const idx = arr.findIndex((x) => x.id === id);
+  if (idx === -1) {
+    arr.push({ id, ...extra, ...patch, updatedAt: now });
+  } else {
+    arr[idx] = { ...arr[idx], ...patch, updatedAt: now };
+  }
+}
+
+function updateRes(nom, patch) {
+  upsertById(state.data.familiersResOverrides, nom, patch);
+  scheduleSave();
+  render();
+}
+
+function updateFamilierMeta(nom, patch) {
+  upsertById(state.data.familiersFamilierMeta, nom, patch);
+  scheduleSave();
+  render();
+}
+
+function updateAnnonce(id, familierNom, patch) {
+  upsertById(state.data.familiersAnnonceOverrides, id, patch, { familierNom });
+  scheduleSave();
+  render();
+}
+
+function upsertAchat(id, patch, extra = {}) {
+  upsertById(state.data.familiersAchats, id, patch, extra);
+  scheduleSave();
+  render();
+}
+
+function upsertVente(id, patch, extra = {}) {
+  upsertById(state.data.familiersVentes, id, patch, extra);
+  scheduleSave();
+  render();
+}
+
+function deleteVente(id) {
+  state.data.familiersVentes = state.data.familiersVentes.filter((v) => v.id !== id);
+  markDeletedLocal(state.data, id);
+  scheduleSave();
+  render();
+}
+
+// ---------- données dérivées ----------
+function allRes() { return allEffectiveResources(state.catalogue.ressources, state.data.familiersResOverrides); }
+function calcRes() { return calcReadyResources(allRes()); }
+function allFam() { return effectiveFamiliers(state.catalogue.familiers, state.data.familiersAnnonceOverrides, state.data.familiersFamilierMeta); }
+function xpNiveaux() { return state.catalogue.xpNiveaux; }
+function seuil() { return seuilRepérageNiveau100(calcRes(), xpNiveaux()); }
+
+function toutesBonus() {
+  const set = new Set();
+  state.catalogue.familiers.forEach((f) => f.bonus.forEach((b) => set.add(b.replace(/^-?\d+%?\s*/, ''))));
+  return [...set].sort((a, b) => a.localeCompare(b, 'fr'));
+}
+
+// ---------- vue : navigation ----------
+function switchView(view) {
+  state.view = view;
+  $$('.tab-btn[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  $$('[data-view-panel]').forEach((p) => p.classList.toggle('hidden', p.dataset.viewPanel !== view));
+  render();
+}
+
+$$('.tab-btn[data-view]').forEach((btn) => {
+  btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
+
+// ======================================================================
+// CLASSEMENT
+// ======================================================================
+function filteredClassement() {
+  let lignes = classement(allFam(), calcRes(), xpNiveaux());
+  const f = state.filters;
+  if (f.search) lignes = lignes.filter((l) => normalizeNom(l.familier.nom).includes(normalizeNom(f.search)));
+  if (f.bonus) lignes = lignes.filter((l) => l.familier.bonus.some((b) => b.includes(f.bonus)));
+  if (f.type) lignes = lignes.filter((l) => l.familier.type === f.type);
+  if (f.budget != null) lignes = lignes.filter((l) => l.operation.investi <= f.budget);
+  if (f.favoris) lignes = lignes.filter((l) => l.familier.favori);
+  return lignes;
+}
+
+function renderClassement() {
+  const lignes = filteredClassement();
+  $('#fam-classement-count').textContent = `${lignes.length} familier(s) classé(s)`;
+
+  if (!state.selectedFamilierNom && lignes[0]) state.selectedFamilierNom = lignes[0].familier.nom;
+
+  const bonusSelect = $('#fam-filter-bonus');
+  if (bonusSelect.children.length <= 1) {
+    toutesBonus().forEach((b) => bonusSelect.appendChild(h(`<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`)));
+  }
+
+  const list = $('#fam-classement-list');
+  if (lignes.length === 0) {
+    list.innerHTML = '<p class="empty-state">Aucun familier classé pour l\'instant — passe par Repérage pour en ajouter.</p>';
+  } else {
+    list.innerHTML = `<table><tbody>${lignes.map((l) => `
+      <tr class="fam-row ${l.familier.nom === state.selectedFamilierNom ? 'active' : ''} ${l.incertain ? 'fam-row-incertain' : ''}" data-nom="${escapeHtml(l.familier.nom)}">
+        <td>${l.familier.favori ? '⭐ ' : ''}${escapeHtml(l.familier.nom)}${l.incertain ? ' <span class="badge no-data">incertain</span>' : ''}</td>
+        <td style="text-align:right; color:${l.operation.benefice >= 0 ? 'var(--rentable)' : 'var(--pas-rentable)'}">${formatKamas(l.operation.benefice)}</td>
+        <td style="text-align:right">${(l.operation.marge * 100).toFixed(0)}%</td>
+      </tr>`).join('')}</tbody></table>`;
+    $$('.fam-row', list).forEach((row) => row.addEventListener('click', () => {
+      state.selectedFamilierNom = row.dataset.nom;
+      state.activeAchatId = null;
+      render();
+    }));
+  }
+
+  renderVerdict(lignes.find((l) => l.familier.nom === state.selectedFamilierNom));
+}
+
+function renderVerdict(ligne) {
+  const panel = $('#fam-verdict-panel');
+  if (!ligne) { panel.innerHTML = '<p class="hint">Sélectionne un familier dans le classement.</p>'; return; }
+  const { familier, operation: op, incertain, aRevérifier } = ligne;
+  let verdictClass = 'fam-verdict-bon', verdictTexte = 'Bon plan';
+  if (op.benefice < 0) { verdictClass = 'fam-verdict-a-eviter'; verdictTexte = 'À éviter'; }
+  else if (op.marge < MARGE_MIN) { verdictClass = 'fam-verdict-trop-juste'; verdictTexte = 'Trop juste'; }
+
+  const toutesOps = operations(familier, calcRes(), xpNiveaux());
+  const court = coupCourt(toutesOps, op);
+
+  panel.innerHTML = `
+    <div class="fam-verdict-title ${verdictClass}">${escapeHtml(familier.nom)} — ${verdictTexte}</div>
+    <div class="fam-verdict-sub">
+      Niveau ${op.de} → ${op.a}
+      ${incertain ? '<span class="badge no-data">incertain (prix niveau 100 trop haut vs prix moyen)</span>' : ''}
+      ${aRevérifier ? '<span class="fam-stale">⏱ prix à revérifier (plus de 3 jours)</span>' : ''}
+      <span class="fam-favori-star" id="fam-fav-toggle" title="Favori">${familier.favori ? '⭐' : '☆'}</span>
+    </div>
+    <p><strong>Bénéfice net : ${formatKamas(op.benefice)}</strong> (marge ${(op.marge * 100).toFixed(1)}%)</p>
+    <p class="hint">Investi : ${formatKamas(op.investi)} (familier ${formatKamas(op.prixFamilier)} + nourriture ${formatKamas(op.plan.cout)})<br>
+       Récupéré après taxe (${TAXE * 100}%) : ${formatKamas(op.vente * (1 - TAXE))}</p>
+    ${court ? `<div class="fam-coup-court"><strong>Coup court possible :</strong> niveau ${court.de} → ${court.a}, bénéfice ${formatKamas(court.benefice)}, marge ${(court.marge * 100).toFixed(1)}%</div>` : ''}
+    <div class="form-actions"><button type="button" class="primary-btn" id="fam-lancer-btn">Lancer cette opération</button></div>
+    <div id="fam-guide-root"></div>
+  `;
+
+  $('#fam-fav-toggle').addEventListener('click', () => updateFamilierMeta(familier.nom, { favori: !familier.favori }));
+  $('#fam-lancer-btn').addEventListener('click', () => {
+    const existant = state.data.familiersAchats.find((a) => a.familierNom === familier.nom && a.statut !== 'termine');
+    const id = existant?.id ?? uid();
+    if (!existant) {
+      upsertAchat(id, { familierNom: familier.nom, niveauAchat: op.de, niveauCible: op.a, nourritureAcheteeNoms: [], familierAchete: false, statut: 'prix' }, { id, createdAt: new Date().toISOString() });
+    }
+    state.activeAchatId = id;
+    render();
+  });
+
+  if (state.activeAchatId) {
+    const achat = state.data.familiersAchats.find((a) => a.id === state.activeAchatId);
+    if (achat && achat.familierNom === familier.nom) renderGuide($('#fam-guide-root'), achat, familier);
+  }
+}
+
+// ---------- guidage (étapes 2 et 3) ----------
+function renderGuide(root, achat, familier) {
+  const besoin = xpNiveaux()[achat.niveauCible] - xpNiveaux()[achat.niveauAchat];
+  const plan = planNourriture(besoin, calcRes());
+  const ops = operations(familier, calcRes(), xpNiveaux());
+  const op = ops.find((o) => o.de === achat.niveauAchat && o.a === achat.niveauCible) || ops[0];
+
+  const resByNom = new Map(allRes().map((r) => [r.nom, r]));
+  const lignesConfirmees = plan.lignes.filter((l) => resByNom.get(l.ressource.nom)?.confirmed).length;
+
+  root.innerHTML = `<div class="fam-guide-section">
+    <div class="fam-guide-progress">2. Confirmation des prix — ${lignesConfirmees} / ${plan.lignes.length} confirmés${!plan.complet ? ' <span class="badge no-data">plan incomplet</span>' : ''}</div>
+    <div id="fam-guide-lignes"></div>
+    <div id="fam-guide-decouvrir"></div>
+    <div class="fam-guide-section" id="fam-guide-etapes"></div>
+  </div>`;
+
+  const lignesRoot = $('#fam-guide-lignes', root);
+  plan.lignes.forEach((ligne) => {
+    const r = resByNom.get(ligne.ressource.nom);
+    const maxLot = op ? prixMaxLot(op.prixMaxParXp, r.xp, r.lot) : null;
+    const row = h(`<div class="fam-guide-line ${r.confirmed ? 'fam-line-ok' : ''}">
+      <span style="flex:1 1 160px;">${escapeHtml(r.nom)}</span>
+      <span class="hint">${ligne.lots} lot(s) de ${r.lot} (${ligne.quantite})</span>
+      <input type="text" class="fam-prix-input" value="${r.prixLot ?? ''}" placeholder="prix du lot">
+      <span class="fam-max-price">max ${maxLot != null ? formatKamas(maxLot) : '—'}</span>
+      <span class="badge ${r.confirmed ? 'fam-badge-confirme' : 'fam-badge-a-confirmer'}">${r.confirmed ? 'OK' : 'à confirmer'}</span>
+      <button type="button" class="secondary-btn fam-btn-ok">Prix OK</button>
+      <button type="button" class="secondary-btn fam-btn-stock">Il n'y en a que...</button>
+      <button type="button" class="cancel-btn fam-btn-indispo">Indisponible</button>
+      <button type="button" class="secondary-btn fam-btn-copy" title="Copier le nom">📋</button>
+    </div>`);
+    const input = $('.fam-prix-input', row);
+    $('.fam-btn-ok', row).addEventListener('click', () => {
+      const { valeur, erreur } = parsePrix(input.value);
+      if (erreur) { alert(erreur); return; }
+      updateRes(r.nom, { prixLot: valeur, confirmedAt: new Date().toISOString() });
+    });
+    $('.fam-btn-stock', row).addEventListener('click', () => {
+      const s = prompt(`Combien de "${r.nom}" as-tu en stock ?`);
+      if (s === null) return;
+      const n = Number(s);
+      if (!Number.isFinite(n) || n < 0) { alert('Quantité invalide'); return; }
+      updateRes(r.nom, { stock: n, stockAt: new Date().toISOString() });
+    });
+    $('.fam-btn-indispo', row).addEventListener('click', () => {
+      updateRes(r.nom, { indisponible: true, indisponibleAt: new Date().toISOString() });
+    });
+    $('.fam-btn-copy', row).addEventListener('click', () => navigator.clipboard?.writeText(r.nom));
+    lignesRoot.appendChild(row);
+  });
+
+  if (!plan.complet) {
+    const decouvrir = aDecouvrir(allRes(), op?.prixMaxParXp ?? 0);
+    $('#fam-guide-decouvrir', root).innerHTML = `<p class="hint">Pas assez de ressources connues : essaie de repérer le prix de l'une de ces ressources sur l'HDV (prix max à l'unité indiqué) :</p>
+      <ul>${decouvrir.map((d) => `<li>${escapeHtml(d.nom)} — max ${formatKamas(d.prixMaxUnite)}/unité</li>`).join('')}</ul>`;
+  }
+
+  renderEtapes($('#fam-guide-etapes', root), achat, familier, plan, op, lignesConfirmees === plan.lignes.length && plan.complet);
+}
+
+function renderEtapes(root, achat, familier, plan, op, prixOk) {
+  if (!prixOk) { root.innerHTML = '<p class="fam-step-locked">3. Étapes verrouillées tant que tous les prix ne sont pas confirmés.</p>'; return; }
+
+  const achatesSet = new Set(achat.nourritureAcheteeNoms || []);
+  root.innerHTML = `
+    <div class="fam-step">
+      <h4>1. Acheter la nourriture</h4>
+      ${plan.lignes.map((l) => `<div class="fam-step-check"><label><input type="checkbox" data-nom="${escapeHtml(l.ressource.nom)}" ${achatesSet.has(l.ressource.nom) ? 'checked' : ''}> ${escapeHtml(l.ressource.nom)} × ${l.quantite} (${formatKamas(l.cout)})</label></div>`).join('')}
+    </div>
+    <div class="fam-step">
+      <h4>2. Acheter le familier (après la nourriture)</h4>
+      <p>Niveau ${achat.niveauAchat}, prix maximum ${formatKamas(op.prixMaxFamilier)}.</p>
+      <label class="checkbox-field"><input type="checkbox" id="fam-fam-achete" ${achat.familierAchete ? 'checked' : ''}> Familier acheté</label>
+    </div>
+    <div class="fam-step">
+      <h4>3. Le nourrir jusqu'au niveau ${achat.niveauCible}</h4>
+      <p class="hint">Donne toute la quantité d'une ressource en une fois ; vérifie le niveau annoncé par le jeu avant de valider.</p>
+      <label class="checkbox-field"><input type="checkbox" id="fam-nourri-fait" ${achat.nourriFait ? 'checked' : ''}> Nourrissage terminé</label>
+    </div>
+    <div class="fam-step">
+      <h4>4. Le vendre</h4>
+      <p>Prix conseillé ${formatKamas(op.vente)} — plancher ${formatKamas(op.prixPlancher)} (en dessous, tu perds de l'argent).</p>
+      <button type="button" class="primary-btn" id="fam-enregistrer-vente">Enregistrer cette opération dans Ventes</button>
+    </div>
+  `;
+
+  $$('input[type="checkbox"][data-nom]', root).forEach((cb) => cb.addEventListener('change', () => {
+    const set = new Set(achat.nourritureAcheteeNoms || []);
+    if (cb.checked) set.add(cb.dataset.nom); else set.delete(cb.dataset.nom);
+    upsertAchat(achat.id, { nourritureAcheteeNoms: [...set] });
+  }));
+  $('#fam-fam-achete', root).addEventListener('change', (e) => upsertAchat(achat.id, { familierAchete: e.target.checked }));
+  $('#fam-nourri-fait', root).addEventListener('change', (e) => upsertAchat(achat.id, { nourriFait: e.target.checked }));
+  $('#fam-enregistrer-vente', root).addEventListener('click', () => {
+    upsertById(state.data.familiersVentes, uid(), {
+      familierNom: familier.nom, niveau: achat.niveauCible, investi: op.investi,
+      prixVentePrevu: op.vente, datePrevue: new Date().toISOString(), vendu: false,
+    }, { createdAt: new Date().toISOString() });
+    upsertById(state.data.familiersAchats, achat.id, { statut: 'termine' });
+    scheduleSave();
+    state.activeAchatId = null;
+    switchView('ventes');
+  });
+}
+
+// ======================================================================
+// REPÉRAGE
+// ======================================================================
+function renderReperage() {
+  $('#fam-seuil').textContent = formatKamas(seuil());
+
+  $('#fam-reperage-serie').innerHTML = `<table><tbody>${aRenseigner(allFam()).map((f, i) => `
+    <tr><td>${escapeHtml(f.nom)} <span class="hint">(priorité ${f.priorite})</span></td>
+    <td><input type="text" class="fam-prixmoyen-input" data-nom="${escapeHtml(f.nom)}" data-idx="${i}" placeholder="prix moyen"></td></tr>
+  `).join('')}</tbody></table>`;
+  const inputs = $$('.fam-prixmoyen-input');
+  inputs.forEach((input, i) => {
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const { valeur, erreur } = parsePrix(input.value);
+      if (erreur) { alert(erreur); return; }
+      updateFamilierMeta(input.dataset.nom, { prixMoyen: valeur, releveLeAt: new Date().toISOString() });
+      const next = inputs[i + 1];
+      if (next) setTimeout(() => $(`.fam-prixmoyen-input[data-idx="${i + 1}"]`)?.focus(), 0);
+    });
+  });
+
+  const seuilVal = seuil();
+  $('#fam-reperage-verif').innerHTML = `<table><tbody>${aVerifier(allFam(), seuilVal).map((f) => `
+    <tr>
+      <td>${escapeHtml(f.nom)} <span class="hint">(prix moyen ${formatKamas(f.prixMoyen)})</span></td>
+      <td>Niveau 0 <input type="text" class="fam-verif-input" data-nom="${escapeHtml(f.nom)}" data-niveau="0" placeholder="prix niveau 0"></td>
+      <td>Niveau 100 <input type="text" class="fam-verif-input" data-nom="${escapeHtml(f.nom)}" data-niveau="100" placeholder="prix niveau 100"></td>
+      <td><button type="button" class="secondary-btn fam-verif-valider" data-nom="${escapeHtml(f.nom)}">Valider</button></td>
+    </tr>
+  `).join('')}</tbody></table>`;
+  $$('.fam-verif-valider').forEach((btn) => btn.addEventListener('click', () => {
+    const nom = btn.dataset.nom;
+    const i0 = $(`.fam-verif-input[data-nom="${CSS.escape(nom)}"][data-niveau="0"]`);
+    const i100 = $(`.fam-verif-input[data-nom="${CSS.escape(nom)}"][data-niveau="100"]`);
+    const p0 = parsePrix(i0.value);
+    const p100 = parsePrix(i100.value);
+    if (p0.erreur || p100.erreur) { alert(p0.erreur || p100.erreur); return; }
+    const familier = allFam().find((f) => f.nom === nom);
+    setAnnonceNiveau(familier, 0, p0.valeur);
+    setAnnonceNiveau(familier, 100, p100.valeur);
+  }));
+}
+
+function setAnnonceNiveau(familier, niveau, prix) {
+  const existante = familier.annonces.find((a) => a.niveau === niveau);
+  if (existante) updateAnnonce(existante.id, familier.nom, { niveau, prix });
+  else updateAnnonce(uid(), familier.nom, { niveau, prix });
+}
+
+$('#fam-collage-btn').addEventListener('click', () => {
+  const { reconnues, nonReconnues } = parseCollage($('#fam-collage').value, allFam());
+  reconnues.forEach(({ familier, prix }) => updateFamilierMeta(familier.nom, { prixMoyen: prix, releveLeAt: new Date().toISOString() }));
+  $('#fam-collage-resultat').innerHTML = `<p class="hint">${reconnues.length} ligne(s) reconnue(s).</p>` +
+    (nonReconnues.length ? `<p class="fam-stale">Non reconnues : ${nonReconnues.map(escapeHtml).join(' · ')}</p>` : '');
+  $('#fam-collage').value = '';
+});
+
+// ======================================================================
+// RESSOURCES
+// ======================================================================
+function renderRessources() {
+  let liste = allRes();
+  const f = state.resFilters;
+  if (f.search) liste = liste.filter((r) => normalizeNom(r.nom).includes(normalizeNom(f.search)));
+  if (f.type) liste = liste.filter((r) => normalizeNom(r.type).includes(normalizeNom(f.type)));
+  if (f.niveauMin != null) liste = liste.filter((r) => (r.niveau ?? 0) >= f.niveauMin);
+  if (f.sort === 'coutXp') liste.sort((a, b) => (a.coutXp ?? Infinity) - (b.coutXp ?? Infinity));
+  else if (f.sort === 'niveau') liste.sort((a, b) => (a.niveau ?? 0) - (b.niveau ?? 0));
+  else liste.sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+
+  $('#fam-res-count').textContent = `${liste.length} ressource(s) — ${Math.min(state.resPage, liste.length)} affichée(s)`;
+  const page = liste.slice(0, state.resPage);
+  $('#fam-res-body').innerHTML = page.map((r) => `
+    <tr>
+      <td>${escapeHtml(r.nom)}</td>
+      <td>${escapeHtml(r.type)}</td>
+      <td>${r.niveau ?? '—'}</td>
+      <td><input type="text" class="fam-res-xp" data-nom="${escapeHtml(r.nom)}" value="${r.xp ?? ''}" placeholder="?" style="width:60px;"></td>
+      <td><input type="text" class="fam-res-lot" data-nom="${escapeHtml(r.nom)}" value="${r.lot ?? ''}" style="width:50px;"></td>
+      <td><input type="text" class="fam-res-prix" data-nom="${escapeHtml(r.nom)}" value="${r.prixLot ?? ''}" style="width:90px;"></td>
+      <td>${r.coutXp != null ? r.coutXp.toFixed(2) : '—'}</td>
+      <td>${r.indisponible ? '🚫' : r.stock != null ? r.stock : '—'}</td>
+      <td><button type="button" class="secondary-btn fam-res-save" data-nom="${escapeHtml(r.nom)}">💾</button></td>
+    </tr>`).join('');
+
+  $$('.fam-res-save').forEach((btn) => btn.addEventListener('click', () => {
+    const nom = btn.dataset.nom;
+    const row = btn.closest('tr');
+    const xp = Number($('.fam-res-xp', row).value.replace(',', '.')) || null;
+    const lot = Number($('.fam-res-lot', row).value) || null;
+    const { valeur, erreur } = parsePrix($('.fam-res-prix', row).value);
+    if (erreur) { alert(erreur); return; }
+    updateRes(nom, { xp, lot, prixLot: valeur });
+  }));
+}
+
+$('#fam-res-plus').addEventListener('click', () => { state.resPage += 50; renderRessources(); });
+
+// ======================================================================
+// VENTES
+// ======================================================================
+function renderVentes() {
+  const ventes = state.data.familiersVentes;
+  const now = Date.now();
+  const nonVendues = ventes.filter((v) => !v.vendu);
+  const totalGagne = ventes.filter((v) => v.vendu).reduce((s, v) => s + (v.prixReel * (1 - TAXE) - v.investi), 0);
+  const totalImmobilise = nonVendues.reduce((s, v) => s + v.investi, 0);
+  $('#fam-total-gagne').textContent = formatKamas(totalGagne);
+  $('#fam-total-immobilise').textContent = formatKamas(totalImmobilise);
+
+  const compteParFamilier = {};
+  nonVendues.forEach((v) => { compteParFamilier[v.familierNom] = (compteParFamilier[v.familierNom] || 0) + 1; });
+
+  $('#fam-ventes-body').innerHTML = ventes.map((v) => {
+    const stale = !v.vendu && now - new Date(v.createdAt).getTime() > SALE_STALE_MS;
+    const doublon = !v.vendu && compteParFamilier[v.familierNom] > 1;
+    const gain = v.vendu ? v.prixReel * (1 - TAXE) - v.investi : null;
+    return `<tr>
+      <td>${escapeHtml(v.familierNom)} ${doublon ? '<span class="badge no-data">2+ non vendus</span>' : ''}</td>
+      <td>${v.niveau}</td>
+      <td>${formatKamas(v.investi)}</td>
+      <td>${formatKamas(v.prixVentePrevu)}</td>
+      <td>${new Date(v.createdAt).toLocaleDateString('fr-FR')} ${stale ? '<span class="fam-stale">revoir le prix (7j+)</span>' : ''}</td>
+      <td>${v.vendu ? 'Vendu' : 'En attente'}</td>
+      <td>${gain != null ? formatKamas(gain) : '—'}</td>
+      <td>${v.vendu ? `<button type="button" class="cancel-btn fam-vente-suppr" data-id="${v.id}">Suppr.</button>` : `<button type="button" class="secondary-btn fam-vente-vendu" data-id="${v.id}" data-min="${v.investi}">Vendu</button>`}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="8" class="empty-state">Aucune vente enregistrée.</td></tr>';
+
+  $$('.fam-vente-vendu').forEach((btn) => btn.addEventListener('click', () => {
+    const prix = prompt('Prix de vente réel ?');
+    if (prix === null) return;
+    const { valeur, erreur } = parsePrix(prix);
+    if (erreur) { alert(erreur); return; }
+    upsertVente(btn.dataset.id, { vendu: true, prixReel: valeur, dateVente: new Date().toISOString() });
+  }));
+  $$('.fam-vente-suppr').forEach((btn) => btn.addEventListener('click', () => deleteVente(btn.dataset.id)));
+}
+
+$('#fam-add-vente-btn').addEventListener('click', () => {
+  const noms = allFam().map((f) => f.nom);
+  showModal(`
+    <h3>Nouvelle opération</h3>
+    <label>Familier <input type="text" id="fam-v-nom" list="fam-v-noms"></label>
+    <datalist id="fam-v-noms">${noms.map((n) => `<option value="${escapeHtml(n)}">`).join('')}</datalist>
+    <label>Niveau <input type="number" id="fam-v-niveau" value="100"></label>
+    <label>Somme investie <input type="text" id="fam-v-investi"></label>
+    <label>Prix de vente prévu <input type="text" id="fam-v-prix"></label>
+    <div class="modal-actions">
+      <button type="button" class="cancel-btn" id="fam-v-annuler">Annuler</button>
+      <button type="button" class="primary-btn" id="fam-v-valider">Enregistrer</button>
+    </div>`);
+  $('#fam-v-annuler').addEventListener('click', closeModal);
+  $('#fam-v-valider').addEventListener('click', () => {
+    const nom = $('#fam-v-nom').value.trim();
+    const investi = parsePrix($('#fam-v-investi').value);
+    const prixVente = parsePrix($('#fam-v-prix').value);
+    if (!nom || investi.erreur || prixVente.erreur) { alert(investi.erreur || prixVente.erreur || 'Nom manquant'); return; }
+    upsertVente(uid(), {
+      familierNom: nom, niveau: Number($('#fam-v-niveau').value) || 0,
+      investi: investi.valeur, prixVentePrevu: prixVente.valeur, vendu: false,
+    }, { createdAt: new Date().toISOString() });
+    closeModal();
+  });
+});
+
+// ======================================================================
+// Filtres (classement + ressources)
+// ======================================================================
+$('#fam-search').addEventListener('input', (e) => { state.filters.search = e.target.value; render(); });
+$('#fam-filter-bonus').addEventListener('change', (e) => { state.filters.bonus = e.target.value; render(); });
+$('#fam-filter-type').addEventListener('change', (e) => { state.filters.type = e.target.value; render(); });
+$('#fam-filter-budget').addEventListener('input', (e) => {
+  const { valeur } = parsePrix(e.target.value);
+  state.filters.budget = e.target.value.trim() === '' ? null : (valeur ?? null);
+  render();
+});
+$('#fam-filter-favoris').addEventListener('change', (e) => { state.filters.favoris = e.target.checked; render(); });
+
+$('#fam-res-search').addEventListener('input', (e) => { state.resFilters.search = e.target.value; renderRessources(); });
+$('#fam-res-type').addEventListener('input', (e) => { state.resFilters.type = e.target.value; renderRessources(); });
+$('#fam-res-niveau-min').addEventListener('input', (e) => { state.resFilters.niveauMin = e.target.value === '' ? null : Number(e.target.value); renderRessources(); });
+$('#fam-res-sort').addEventListener('change', (e) => { state.resFilters.sort = e.target.value; renderRessources(); });
+
+// ======================================================================
+// Export / import
+// ======================================================================
+$('#fam-export-btn').addEventListener('click', () => {
+  const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+  const blob = new Blob([JSON.stringify(state.data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `familiers-sauvegarde-${stamp}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+});
+$('#fam-import-btn').addEventListener('click', () => $('#fam-import-input').click());
+$('#fam-import-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const importee = JSON.parse(await file.text());
+    ['familiersResOverrides', 'familiersAnnonceOverrides', 'familiersFamilierMeta', 'familiersAchats', 'familiersVentes'].forEach((k) => {
+      if (Array.isArray(importee[k])) state.data[k] = importee[k];
+    });
+    scheduleSave();
+    render();
+    alert('Import terminé.');
+  } catch (err) {
+    alert("Fichier illisible : " + err.message);
+  }
+  e.target.value = '';
+});
+
+// ======================================================================
+// render / init
+// ======================================================================
+function render() {
+  if (state.view === 'classement') renderClassement();
+  else if (state.view === 'reperage') renderReperage();
+  else if (state.view === 'ressources') renderRessources();
+  else if (state.view === 'ventes') renderVentes();
+}
+
+async function init() {
+  const [catalogueRes, familiersData] = await Promise.all([
+    fetch('data/catalogue-familiers.json').then((r) => r.json()),
+    loadFamiliersData(supabaseClient),
+  ]);
+  state.catalogue = catalogueRes;
+  if (familiersData.loadError) $('#fam-load-error').classList.remove('hidden');
+  state.data = familiersData.data;
+  state.data.deletedIds = state.data.deletedIds || [];
+  render();
+  document.body.classList.remove('loading');
+}
+
+init();

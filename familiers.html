@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<title>Up de familiers - Dofus</title>
+<link rel="stylesheet" href="style.css?v=20261118a">
+<link rel="stylesheet" href="familiers.css?v=1">
+</head>
+<body class="loading">
+<header>
+  <h1>🐾 Up de familiers — Dofus</h1>
+  <p class="subtitle">Quel familier acheter, avec quoi le nourrir, jusqu'où le monter, à quel prix le vendre.</p>
+  <div class="form-actions">
+    <a href="index.html" class="secondary-btn" style="text-decoration:none; display:inline-block;">← Retour à l'outil de brisage</a>
+    <button type="button" id="fam-export-btn" class="secondary-btn">💾 Exporter mes données</button>
+    <button type="button" id="fam-import-btn" class="secondary-btn">📂 Importer</button>
+    <input type="file" id="fam-import-input" accept="application/json" class="hidden">
+  </div>
+</header>
+
+<main>
+
+  <section class="card hidden" id="fam-load-error">
+    <p class="hint">Impossible de charger tes données depuis le serveur. Vérifie ta connexion puis recharge la page.</p>
+  </section>
+
+  <div class="tabs" role="tablist">
+    <button type="button" class="tab-btn active" data-view="classement">Classement</button>
+    <button type="button" class="tab-btn" data-view="reperage">Repérage</button>
+    <button type="button" class="tab-btn" data-view="ressources">Ressources</button>
+    <button type="button" class="tab-btn" data-view="ventes">Ventes</button>
+  </div>
+
+  <!-- ============ CLASSEMENT ============ -->
+  <section class="card" data-view-panel="classement">
+    <div class="section-header">
+      <h2>Classement</h2>
+      <div class="section-header-actions">
+        <input type="search" id="fam-search" class="search-input" placeholder="Chercher un familier...">
+      </div>
+    </div>
+    <div class="fam-filters">
+      <label>Bonus <select id="fam-filter-bonus"><option value="">Tous</option></select></label>
+      <label>Type <select id="fam-filter-type"><option value="">Tous</option><option value="Familier">Familier</option><option value="Montilier">Montilier</option></select></label>
+      <label>Budget max <input type="text" id="fam-filter-budget" placeholder="ex: 5M"></label>
+      <label class="checkbox-field"><input type="checkbox" id="fam-filter-favoris"> Favoris seulement</label>
+    </div>
+    <p class="hint" id="fam-classement-count"></p>
+    <div class="fam-classement-layout">
+      <div class="table-wrapper fam-classement-list" id="fam-classement-list"></div>
+      <div class="panel" id="fam-verdict-panel"></div>
+    </div>
+  </section>
+
+  <!-- ============ REPÉRAGE ============ -->
+  <section class="card hidden" data-view-panel="reperage">
+    <h2>Repérage rapide</h2>
+    <p class="hint">Colle plusieurs lignes "Nom Prix" (copiées depuis l'HDV), ou remplis un par un. Entrée passe au familier suivant.</p>
+    <textarea id="fam-collage" rows="4" placeholder="Kokulte 8 026 931&#10;Balafreux 1 200 000" style="width:100%; font-family:inherit;"></textarea>
+    <div class="form-actions">
+      <button type="button" id="fam-collage-btn" class="primary-btn">Analyser le collage</button>
+    </div>
+    <div id="fam-collage-resultat"></div>
+
+    <h3>Prix moyen manquant (par priorité)</h3>
+    <div class="table-wrapper" id="fam-reperage-serie"></div>
+
+    <h3>À vérifier (2 prix nécessaires : niveau 0 et niveau 100, au-dessus du seuil ≈ <span id="fam-seuil"></span>)</h3>
+    <div class="table-wrapper" id="fam-reperage-verif"></div>
+  </section>
+
+  <!-- ============ RESSOURCES ============ -->
+  <section class="card hidden" data-view-panel="ressources">
+    <h2>Ressources</h2>
+    <div class="fam-filters">
+      <input type="search" id="fam-res-search" class="search-input" placeholder="Chercher une ressource...">
+      <label>Type <input type="text" id="fam-res-type" placeholder="ex: Os"></label>
+      <label>Niveau min <input type="number" id="fam-res-niveau-min" style="width:70px;"></label>
+      <label>Trier par <select id="fam-res-sort"><option value="nom">Nom</option><option value="coutXp">Coût de l'XP</option><option value="niveau">Niveau</option></select></label>
+    </div>
+    <p class="hint" id="fam-res-count"></p>
+    <div class="table-wrapper">
+      <table>
+        <thead><tr><th>Nom</th><th>Type</th><th>Niveau</th><th>XP</th><th>Lot</th><th>Prix du lot</th><th>Coût XP</th><th>Stock</th><th></th></tr></thead>
+        <tbody id="fam-res-body"></tbody>
+      </table>
+    </div>
+    <div class="form-actions">
+      <button type="button" id="fam-res-plus" class="secondary-btn">Afficher plus</button>
+    </div>
+  </section>
+
+  <!-- ============ VENTES ============ -->
+  <section class="card hidden" data-view-panel="ventes">
+    <div class="section-header">
+      <h2>Ventes</h2>
+      <button type="button" id="fam-add-vente-btn" class="primary-btn">+ Enregistrer une opération</button>
+    </div>
+    <div class="totals-bar">
+      <div class="totals-stat"><span class="totals-label">Total gagné</span><span class="totals-value" id="fam-total-gagne">—</span></div>
+      <div class="totals-stat"><span class="totals-label">Total immobilisé (non vendu)</span><span class="totals-value" id="fam-total-immobilise">—</span></div>
+    </div>
+    <div class="table-wrapper">
+      <table>
+        <thead><tr><th>Familier</th><th>Niveau</th><th>Investi</th><th>Vente prévue</th><th>Date</th><th>Statut</th><th>Gain net</th><th></th></tr></thead>
+        <tbody id="fam-ventes-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<div class="modal-overlay hidden" id="fam-modal-overlay">
+  <div class="modal-box" id="fam-modal-box"></div>
+</div>
+
+<script src="vendor/supabase.js"></script>
+<script src="config.js"></script>
+<script type="module" src="familiers.js"></script>
+</body>
+</html>

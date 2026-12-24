@@ -1,0 +1,217 @@
+// Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
+// (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
+// S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
+import { operations, prixVenteMinimum, coutXp } from './familiers-calc.mjs';
+
+export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
+export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
+export const SALE_STALE_MS = 7 * 24 * 60 * 60 * 1000; // vente non conclue après 7 jours
+
+function isFresh(iso, maxAgeMs, now) {
+  if (!iso) return false;
+  return now - new Date(iso).getTime() < maxAgeMs;
+}
+
+export function normalizeNom(str) {
+  return (str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+/**
+ * Parse un prix saisi à la française : "5 300 000", "5.300.000", "5,3M", "5M3", "300k".
+ * Renvoie { valeur } ou { erreur }.
+ */
+export function parsePrix(str) {
+  if (str === null || str === undefined) return { erreur: 'Prix vide' };
+  let s = String(str).trim();
+  if (s === '') return { erreur: 'Prix vide' };
+  const negatif = /^-/.test(s);
+  s = s.replace(/^-/, '');
+
+  // "5M3" (5 millions 3 cent-mille) ou "5k3" -> 5.3M / 5.3k
+  let m = s.match(/^(\d+)([kKmM])(\d+)$/);
+  if (m) {
+    const [, entier, unite, decimales] = m;
+    const base = Number(`${entier}.${decimales}`);
+    s = `${base}${unite}`;
+  }
+
+  m = s.match(/^([\d.,\s]+)\s*([kKmM])$/);
+  let valeur;
+  if (m) {
+    const nombre = Number(m[1].replace(/\s/g, '').replace(',', '.').replace(/\.(?=.*\.)/g, ''));
+    if (Number.isNaN(nombre)) return { erreur: `Prix illisible : "${str}"` };
+    valeur = nombre * (m[2].toLowerCase() === 'k' ? 1000 : 1000000);
+  } else {
+    // "5 300 000" (espaces), "5.300.000" (points milliers), "5300000" (brut) : on retire
+    // tout séparateur de milliers (espace, point ou virgule SAUF s'il n'y en a qu'un et que
+    // ce qui suit a 1 ou 2 chiffres, auquel cas c'est une décimale qu'on arrondit).
+    const decimaleUnique = s.match(/^(\d+)[.,](\d{1,2})$/);
+    if (decimaleUnique && !s.match(/[.,].*[.,]/)) {
+      valeur = Number(decimaleUnique[1]);
+    } else {
+      const nettoye = s.replace(/[\s.,]/g, '');
+      if (!/^\d+$/.test(nettoye)) return { erreur: `Prix illisible : "${str}"` };
+      valeur = Number(nettoye);
+    }
+  }
+
+  if (Number.isNaN(valeur)) return { erreur: `Prix illisible : "${str}"` };
+  if (negatif || valeur < 0) return { erreur: 'Le prix ne peut pas être négatif' };
+  return { valeur: Math.round(valeur) };
+}
+
+export function formatKamas(n) {
+  if (n === null || n === undefined || Number.isNaN(n)) return '—';
+  return Math.round(n).toLocaleString('fr-FR');
+}
+
+// ---------- Ressources : fusion catalogue + overrides ----------
+
+function overrideByNom(overrides) {
+  const m = new Map();
+  overrides.forEach((o) => m.set(o.id, o));
+  return m;
+}
+
+/** Toutes les ressources (y compris sans XP connue), overrides appliqués, pour la page
+ *  Ressources (recherche/édition). */
+export function allEffectiveResources(catalogueRessources, overrides, now = Date.now()) {
+  const byNom = overrideByNom(overrides);
+  return catalogueRessources.map((r) => {
+    const o = byNom.get(r.nom);
+    const prixLot = o?.prixLot ?? r.prixLot ?? null;
+    const lot = o?.lot ?? r.lot ?? null;
+    const xp = o?.xp ?? r.xp ?? null;
+    const datePrix = o?.datePrix ?? r.datePrix ?? null;
+    const confirmedAt = o?.confirmedAt ?? null;
+    const stock = o && isFresh(o.stockAt, EXPIRY_MS, now) ? o.stock : null;
+    const indisponible = !!(o && isFresh(o.indisponibleAt, EXPIRY_MS, now) && o.indisponible);
+    return {
+      nom: r.nom, type: r.type, niveau: r.niveau, monstre: r.monstre,
+      xp, lot, prixLot, datePrix, stock, indisponible,
+      confirmed: isFresh(confirmedAt, EXPIRY_MS, now),
+      needsReconfirm: prixLot != null && !isFresh(confirmedAt, EXPIRY_MS, now),
+      coutXp: xp > 0 && lot > 0 && prixLot > 0 ? coutXp({ prixLot, lot, xp }) : null,
+    };
+  });
+}
+
+/** Sous-ensemble utilisable par familiers-calc.mjs (XP connue). */
+export function calcReadyResources(allResources) {
+  return allResources.filter((r) => r.xp > 0 && r.lot > 0);
+}
+
+// ---------- Familiers : fusion catalogue + overrides ----------
+
+/** Annonces effectives d'un familier : celles du catalogue (id stable `${nom}#${index}`)
+ *  avec d'éventuelles corrections (ex: remplir un niveau null), plus celles ajoutées par
+ *  l'utilisateur. */
+export function effectiveAnnonces(familier, annonceOverrides) {
+  const overridesById = overrideByNom(annonceOverrides.filter((a) => a.familierNom === familier.nom));
+  const base = familier.annonces.map((a, idx) => {
+    const id = `${familier.nom}#${idx}`;
+    const o = overridesById.get(id);
+    overridesById.delete(id);
+    return { id, niveau: o?.niveau ?? a.niveau, prix: o?.prix ?? a.prix, source: o ? 'modifiee' : 'catalogue' };
+  });
+  const ajoutees = [...overridesById.values()].map((o) => ({ id: o.id, niveau: o.niveau, prix: o.prix, source: 'manuel' }));
+  return [...base, ...ajoutees];
+}
+
+export function effectiveFamiliers(catalogueFamiliers, annonceOverrides, familierMeta) {
+  const metaByNom = overrideByNom(familierMeta);
+  return catalogueFamiliers.map((f) => {
+    const meta = metaByNom.get(f.nom);
+    return {
+      ...f,
+      prixMoyen: meta?.prixMoyen ?? f.prixMoyen ?? null,
+      releveLe: meta?.releveLeAt ?? f.releveLe ?? null,
+      favori: !!meta?.favori,
+      annonces: effectiveAnnonces(f, annonceOverrides),
+    };
+  });
+}
+
+// ---------- Repérage ----------
+
+/** Seuil "prometteur" : prixVenteMinimum avec un familier gratuit, niveau 100. */
+export function seuilRepérageNiveau100(ressources, xpNiveaux) {
+  return prixVenteMinimum(0, xpNiveaux[100], ressources);
+}
+
+export function statutRepérage(familier, seuil) {
+  if (familier.prixMoyen == null) return 'inconnu';
+  if (seuil == null) return 'indetermine';
+  return familier.prixMoyen >= seuil ? 'a_verifier' : 'peu_prometteur';
+}
+
+/** Familiers triés priorité 1 -> 2 -> 3, sans prix moyen. */
+export function aRenseigner(familiers) {
+  return familiers
+    .filter((f) => f.prixMoyen == null)
+    .sort((a, b) => a.priorite - b.priorite || a.nom.localeCompare(b.nom, 'fr'));
+}
+
+/** Familiers "à vérifier" (au-dessus du seuil), prix moyen décroissant, sans les deux
+ *  annonces nécessaires (niveau 0 et niveau 100) pour entrer dans le classement. */
+export function aVerifier(familiers, seuil) {
+  return familiers
+    .filter((f) => statutRepérage(f, seuil) === 'a_verifier')
+    .filter((f) => !(f.annonces.some((a) => a.niveau === 0) && f.annonces.some((a) => a.niveau === 100)))
+    .sort((a, b) => (b.prixMoyen ?? 0) - (a.prixMoyen ?? 0));
+}
+
+/** Parse un collage multi-lignes "Nom Prix" (prix = dernier nombre-like de la ligne). */
+export function parseCollage(texte, familiersConnus) {
+  const index = new Map(familiersConnus.map((f) => [normalizeNom(f.nom), f]));
+  const lignes = texte.split('\n').map((l) => l.trim()).filter(Boolean);
+  const reconnues = [];
+  const nonReconnues = [];
+  for (const ligne of lignes) {
+    const m = ligne.match(/^(.*?)[\s:]+([\d][\d\s.,]*[\d](?:[kKmM]\d*)?|[\d]+[kKmM]?)$/);
+    if (!m) { nonReconnues.push(ligne); continue; }
+    const [, nomBrut, prixBrut] = m;
+    const familier = index.get(normalizeNom(nomBrut));
+    const { valeur, erreur } = parsePrix(prixBrut);
+    if (!familier || erreur) { nonReconnues.push(ligne); continue; }
+    reconnues.push({ familier, prix: valeur, ligne });
+  }
+  return { reconnues, nonReconnues };
+}
+
+// ---------- Classement ----------
+
+export function classement(familiers, ressources, xpNiveaux, now = Date.now()) {
+  const lignes = [];
+  for (const familier of familiers) {
+    const ops = operations(familier, ressources, xpNiveaux).filter((o) => o.de === 0);
+    const best = ops.sort((a, b) => b.benefice - a.benefice)[0];
+    if (!best) continue;
+    const prix100 = familier.annonces.find((a) => a.niveau === 100)?.prix ?? null;
+    const incertain = familier.prixMoyen != null && prix100 != null && prix100 > familier.prixMoyen * 1.2;
+    const dateRef = familier.annonces.find((a) => a.niveau === 100)?.dateObtenue || familier.releveLe;
+    lignes.push({
+      familier, operation: best,
+      incertain,
+      aRevérifier: dateRef ? !isFresh(dateRef, STALE_PRICE_MS, now) : false,
+    });
+  }
+  return lignes.sort((x, y) => {
+    if (x.incertain !== y.incertain) return x.incertain ? 1 : -1;
+    return y.operation.benefice - x.operation.benefice;
+  });
+}
+
+/** Meilleur "coup court" (marge meilleure ET gain >= 200 000) à côté du plus gros gain. */
+export function coupCourt(ops, meilleur) {
+  return ops.find((o) => o !== meilleur && o.benefice >= 200000 && o.marge > meilleur.marge) || null;
+}
+
+export function enAttenteDeNiveau(familier) {
+  return familier.annonces.filter((a) => a.niveau === null);
+}

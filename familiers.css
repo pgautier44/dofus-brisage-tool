@@ -1,0 +1,44 @@
+/* Styles spécifiques au module "Up de familiers" — complète style.css (variables,
+   .card/.tabs/.panel/table/boutons déjà réutilisés tels quels). */
+
+.fam-filters { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+.fam-filters label { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; }
+.fam-filters input[type="text"], .fam-filters input[type="number"] { width: 100px; }
+
+.fam-classement-layout { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.fam-classement-list { flex: 1 1 360px; max-height: 70vh; overflow-y: auto; }
+#fam-verdict-panel { flex: 1 1 320px; min-width: 280px; }
+
+.fam-row { cursor: pointer; }
+.fam-row.active { background: var(--row-hover); }
+.fam-row-incertain { opacity: 0.7; }
+
+.fam-verdict-title { font-size: 1.3rem; font-weight: 700; margin-bottom: 4px; }
+.fam-verdict-trop-juste { color: var(--rel-pas-rentable); }
+.fam-verdict-a-eviter { color: var(--pas-rentable); }
+.fam-verdict-bon { color: var(--rentable); }
+.fam-verdict-sub { color: var(--text-dim); font-size: 0.9rem; margin-bottom: 10px; }
+.fam-coup-court { border-top: 1px dashed var(--border); margin-top: 10px; padding-top: 10px; }
+
+.fam-guide-section { border-top: 2px solid var(--border); margin-top: 16px; padding-top: 14px; }
+.fam-guide-progress { font-weight: 600; margin-bottom: 8px; }
+.fam-guide-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px; border-bottom: 1px solid var(--border); }
+.fam-guide-line input[type="text"] { width: 120px; }
+.fam-guide-line .fam-max-price { color: var(--text-dim); font-size: 0.82rem; }
+.fam-guide-line.fam-line-ok { background: #f2fbee; }
+.fam-guide-line.fam-line-new { border-left: 3px solid var(--accent); }
+.fam-badge-confirme { background: var(--rentable); color: #fff; }
+.fam-badge-a-confirmer { background: var(--rel-pas-rentable); color: #fff; }
+
+.fam-step-locked { color: var(--text-dim); font-style: italic; }
+.fam-step { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.fam-step h4 { margin: 0 0 6px; }
+.fam-step-check { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+
+.fam-favori-star { cursor: pointer; font-size: 1.1rem; }
+.fam-stale { color: var(--rel-pas-rentable); font-size: 0.78rem; }
+
+@media (max-width: 760px) {
+  .fam-classement-layout { flex-direction: column; }
+  .fam-classement-list { max-height: none; }
+}
