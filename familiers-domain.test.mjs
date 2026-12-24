@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, effectiveFamiliers, formatKamas } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, effectiveFamiliers, formatKamas, aVerifier, classement } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -120,6 +120,39 @@ describe('effectiveFamiliers', () => {
     const [f] = effectiveFamiliers(catalogue, [], meta);
     assert.equal(f.favori, true);
     assert.equal(f.prixMoyen, 12345);
+  });
+});
+
+describe('aVerifier', () => {
+  const seuil = 1000;
+
+  test('reste "à vérifier" tant qu\'il n\'a qu\'un seul niveau de prix connu', () => {
+    const f = { nom: 'Test', prixMoyen: 2000, annonces: [{ niveau: 20, prix: 500 }] };
+    assert.equal(aVerifier([f], seuil).length, 1);
+  });
+
+  test('sort de "à vérifier" avec deux niveaux différents, même si ce n\'est pas 0 et 100 (pas toujours un exemplaire au niveau 0 en vente)', () => {
+    const f = { nom: 'Test', prixMoyen: 2000, annonces: [{ niveau: 20, prix: 500 }, { niveau: 80, prix: 900 }] };
+    assert.equal(aVerifier([f], seuil).length, 0);
+  });
+
+  test('reste "à vérifier" si le prix moyen est sous le seuil (peu prometteur, pas "à vérifier")', () => {
+    const f = { nom: 'Test', prixMoyen: 500, annonces: [] };
+    assert.equal(aVerifier([f], seuil).length, 0);
+  });
+});
+
+describe('classement', () => {
+  test("classe un familier même sans annonce au niveau 0 (achat possible à un autre niveau)", () => {
+    const ressources = [{ nom: 'Croquette enrichie', xp: 500, lot: 100, prixLot: 3149000, stock: null, indisponible: false }];
+    const xpNiveaux = Array.from({ length: 101 }, (_, i) => i * 100);
+    const familier = {
+      nom: 'Test', annonces: [{ niveau: 20, prix: 100000 }, { niveau: 50, prix: 300000 }],
+    };
+    const lignes = classement([familier], ressources, xpNiveaux);
+    assert.equal(lignes.length, 1);
+    assert.equal(lignes[0].operation.de, 20);
+    assert.equal(lignes[0].operation.a, 50);
   });
 });
 

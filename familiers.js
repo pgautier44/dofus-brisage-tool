@@ -333,24 +333,30 @@ function renderReperage() {
   });
 
   const seuilVal = seuil();
+  // Niveau 0 et 100 par défaut (le cas le plus courant), mais modifiables : il n'y a pas
+  // toujours un exemplaire en vente exactement au niveau 0 sur l'HDV à l'instant T.
   $('#fam-reperage-verif').innerHTML = `<table><tbody>${aVerifier(allFam(), seuilVal).map((f) => `
     <tr>
       <td>${escapeHtml(f.nom)} <span class="hint">(prix moyen ${formatKamas(f.prixMoyen)})</span></td>
-      <td>Niveau 0 <input type="text" class="fam-verif-input" data-nom="${escapeHtml(f.nom)}" data-niveau="0" placeholder="prix niveau 0"></td>
-      <td>Niveau 100 <input type="text" class="fam-verif-input" data-nom="${escapeHtml(f.nom)}" data-niveau="100" placeholder="prix niveau 100"></td>
+      <td>Niveau <input type="number" class="fam-verif-niveau" data-nom="${escapeHtml(f.nom)}" data-slot="a" value="0" min="0" max="100" style="width:55px;">
+          <input type="text" class="fam-verif-prix" data-nom="${escapeHtml(f.nom)}" data-slot="a" placeholder="prix le moins cher à ce niveau"></td>
+      <td>Niveau <input type="number" class="fam-verif-niveau" data-nom="${escapeHtml(f.nom)}" data-slot="b" value="100" min="0" max="100" style="width:55px;">
+          <input type="text" class="fam-verif-prix" data-nom="${escapeHtml(f.nom)}" data-slot="b" placeholder="prix le moins cher à ce niveau"></td>
       <td><button type="button" class="secondary-btn fam-verif-valider" data-nom="${escapeHtml(f.nom)}">Valider</button></td>
     </tr>
   `).join('')}</tbody></table>`;
   $$('.fam-verif-valider').forEach((btn) => btn.addEventListener('click', () => {
     const nom = btn.dataset.nom;
-    const i0 = $(`.fam-verif-input[data-nom="${CSS.escape(nom)}"][data-niveau="0"]`);
-    const i100 = $(`.fam-verif-input[data-nom="${CSS.escape(nom)}"][data-niveau="100"]`);
-    const p0 = parsePrix(i0.value);
-    const p100 = parsePrix(i100.value);
-    if (p0.erreur || p100.erreur) { alert(p0.erreur || p100.erreur); return; }
+    const sel = (slot, cls) => $(`${cls}[data-nom="${CSS.escape(nom)}"][data-slot="${slot}"]`);
+    const niveauA = Number(sel('a', '.fam-verif-niveau').value);
+    const niveauB = Number(sel('b', '.fam-verif-niveau').value);
+    const pA = parsePrix(sel('a', '.fam-verif-prix').value);
+    const pB = parsePrix(sel('b', '.fam-verif-prix').value);
+    if (pA.erreur || pB.erreur) { alert(pA.erreur || pB.erreur); return; }
+    if (niveauA === niveauB) { alert('Les deux niveaux doivent être différents.'); return; }
     const familier = allFam().find((f) => f.nom === nom);
-    setAnnonceNiveau(familier, 0, p0.valeur);
-    setAnnonceNiveau(familier, 100, p100.valeur);
+    setAnnonceNiveau(familier, niveauA, pA.valeur);
+    setAnnonceNiveau(familier, niveauB, pB.valeur);
   }));
 }
 

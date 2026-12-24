@@ -157,12 +157,20 @@ export function aRenseigner(familiers) {
     .sort((a, b) => a.priorite - b.priorite || a.nom.localeCompare(b.nom, 'fr'));
 }
 
-/** Familiers "à vérifier" (au-dessus du seuil), prix moyen décroissant, sans les deux
- *  annonces nécessaires (niveau 0 et niveau 100) pour entrer dans le classement. */
+/** true si le familier a au moins deux annonces à des niveaux différents (de quoi
+ *  calculer au moins une opération achat/vente — pas forcément niveau 0 et 100 : il n'y a
+ *  pas toujours un exemplaire en vente exactement au niveau 0 sur l'HDV). */
+function aAssezDePrix(familier) {
+  const niveaux = new Set(familier.annonces.filter((a) => a.niveau != null && a.prix > 0).map((a) => a.niveau));
+  return niveaux.size >= 2;
+}
+
+/** Familiers "à vérifier" (au-dessus du seuil), prix moyen décroissant, sans encore assez
+ *  d'annonces à niveaux différents pour entrer dans le classement. */
 export function aVerifier(familiers, seuil) {
   return familiers
     .filter((f) => statutRepérage(f, seuil) === 'a_verifier')
-    .filter((f) => !(f.annonces.some((a) => a.niveau === 0) && f.annonces.some((a) => a.niveau === 100)))
+    .filter((f) => !aAssezDePrix(f))
     .sort((a, b) => (b.prixMoyen ?? 0) - (a.prixMoyen ?? 0));
 }
 
@@ -189,7 +197,9 @@ export function parseCollage(texte, familiersConnus) {
 export function classement(familiers, ressources, xpNiveaux, now = Date.now()) {
   const lignes = [];
   for (const familier of familiers) {
-    const ops = operations(familier, ressources, xpNiveaux).filter((o) => o.de === 0);
+    // Toutes les opérations (pas seulement celles qui achètent au niveau 0) : il n'y a pas
+    // toujours un exemplaire en vente exactement au niveau 0 sur l'HDV.
+    const ops = operations(familier, ressources, xpNiveaux);
     const best = ops.sort((a, b) => b.benefice - a.benefice)[0];
     if (!best) continue;
     const prix100 = familier.annonces.find((a) => a.niveau === 100)?.prix ?? null;
