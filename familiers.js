@@ -356,7 +356,12 @@ function renderEtapesSteps(root, achat, familier, plan, op) {
       <h4>1. Acheter la nourriture</h4>
       ${plan.lignes.map((l) => {
         const dejaAchete = (achat.acquisPartiel || {})[l.ressource.nom] || 0;
-        return `<div class="fam-step-check"><label><input type="checkbox" data-nom="${escapeHtml(l.ressource.nom)}" ${achatesSet.has(l.ressource.nom) ? 'checked' : ''}> ${escapeHtml(l.ressource.nom)} × ${l.quantite} (${formatKamas(l.cout)})${dejaAchete > 0 ? ` <span class="badge fam-badge-confirme">+${dejaAchete} déjà pris</span>` : ''}</label></div>`;
+        return `<div class="fam-step-check"><label>
+          <input type="checkbox" data-nom="${escapeHtml(l.ressource.nom)}" ${achatesSet.has(l.ressource.nom) ? 'checked' : ''}>
+          <span class="fam-step-check-text">
+            <span><strong>${escapeHtml(l.ressource.nom)}</strong>${dejaAchete > 0 ? ` <span class="badge fam-badge-deja-pris">${dejaAchete} déjà pris</span>` : ''}</span>
+            <span class="hint">${dejaAchete > 0 ? 'Encore ' : ''}${l.quantite} à acheter : ${l.lots} lot(s) de ${l.ressource.lot} à ${formatKamas(l.ressource.prixLot)} = ${formatKamas(l.cout)}</span>
+          </span></label></div>`;
       }).join('')}
     </div>
     <div class="fam-step">
