@@ -22,13 +22,67 @@
 
 .fam-guide-section { border-top: 2px solid var(--border); margin-top: 16px; padding-top: 14px; }
 .fam-guide-progress { font-weight: 600; margin-bottom: 8px; }
-.fam-guide-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px; border-bottom: 1px solid var(--border); }
-.fam-guide-line input[type="text"] { width: 120px; }
-.fam-guide-line .fam-max-price { color: var(--text-dim); font-size: 0.82rem; }
-.fam-guide-line.fam-line-ok { background: #f2fbee; }
-.fam-guide-line.fam-line-new { border-left: 3px solid var(--accent); }
+
+.fam-guide-line {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: var(--panel);
+}
+.fam-guide-line.fam-line-ok { background: #f2fbee; border-color: var(--rentable); }
+
+.fam-guide-line-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.fam-guide-line-name { font-weight: 700; }
+.fam-guide-line-header .badge { margin-left: auto; }
+.fam-guide-line-header .fam-badge-deja-pris { margin-left: 0; }
+
+.fam-guide-line-info { color: var(--text-dim); font-size: 0.82rem; margin-bottom: 6px; }
+
+.fam-guide-line-price { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.fam-guide-line-price input[type="text"] { width: 120px; }
+.fam-guide-line-price .fam-max-price { color: var(--text-dim); font-size: 0.82rem; }
+
+.fam-guide-line-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fam-guide-line-actions .fam-btn-ok { font-weight: 600; }
+.fam-guide-line-more { position: relative; }
+.fam-guide-line-more > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-size: 0.85rem;
+}
+.fam-guide-line-more > summary::-webkit-details-marker { display: none; }
+.fam-guide-line-more[open] > summary { background: var(--border); }
+.fam-guide-line-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 5;
+  min-width: 190px;
+}
+.fam-guide-line-more-menu button { text-align: left; white-space: nowrap; }
+
 .fam-badge-confirme { background: var(--rentable); color: #fff; }
 .fam-badge-a-confirmer { background: var(--rel-pas-rentable); color: #fff; }
+.fam-badge-deja-pris { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
 
 .fam-step-locked { color: var(--text-dim); font-style: italic; }
 .fam-step { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }

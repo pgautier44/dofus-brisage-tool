@@ -265,17 +265,31 @@ function renderGuide(root, achat, familier) {
     const maxLot = op ? prixMaxLot(op.prixMaxParXp, r.xp, r.lot) : null;
     const dejaAchete = (achat.acquisPartiel || {})[r.nom] || 0;
     const row = h(`<div class="fam-guide-line ${r.confirmed ? 'fam-line-ok' : ''}">
-      <span style="flex:1 1 160px;">${escapeHtml(r.nom)}${dejaAchete > 0 ? ` <span class="badge fam-badge-confirme" title="Déjà acheté pour cette opération">+${dejaAchete} déjà pris</span>` : ''}</span>
-      <span class="hint">${dejaAchete > 0 ? 'encore ' : ''}${ligne.lots} lot(s) de ${r.lot} (${ligne.quantite}${dejaAchete > 0 ? ' en plus' : ''})</span>
-      <input type="text" class="fam-prix-input" value="${r.prixLot ?? ''}" placeholder="prix du lot (Entrée pour valider)">
-      <span class="fam-max-price">max ${maxLot != null ? formatKamas(maxLot) : '—'}</span>
-      <span class="badge ${r.confirmed ? 'fam-badge-confirme' : 'fam-badge-a-confirmer'}">${r.confirmed ? 'OK' : 'à confirmer'}</span>
-      <button type="button" class="secondary-btn fam-btn-ok">Prix OK</button>
-      <button type="button" class="secondary-btn fam-btn-stock">Il n'y en a que...</button>
-      <button type="button" class="cancel-btn fam-btn-indispo">Indisponible</button>
-      <button type="button" class="secondary-btn fam-btn-copy" title="Copier le nom">📋</button>
-      <button type="button" class="secondary-btn fam-btn-partiel" title="Si tu en as déjà acheté une partie (ex: le prix a changé en cours de route)">J'en ai déjà acheté...</button>
+      <div class="fam-guide-line-header">
+        <span class="fam-guide-line-name">${escapeHtml(r.nom)}</span>
+        ${dejaAchete > 0 ? `<span class="badge fam-badge-deja-pris" title="Déjà acheté pour cette opération">+${dejaAchete} déjà pris</span>` : ''}
+        <span class="badge ${r.confirmed ? 'fam-badge-confirme' : 'fam-badge-a-confirmer'}">${r.confirmed ? 'OK' : 'à confirmer'}</span>
+      </div>
+      <div class="fam-guide-line-info">${dejaAchete > 0 ? 'encore ' : ''}${ligne.lots} lot(s) de ${r.lot} (${ligne.quantite}${dejaAchete > 0 ? ' en plus' : ''})</div>
+      <div class="fam-guide-line-price">
+        <input type="text" class="fam-prix-input" value="${r.prixLot ?? ''}" placeholder="prix du lot (Entrée pour valider)">
+        <span class="fam-max-price">max ${maxLot != null ? formatKamas(maxLot) : '—'}</span>
+      </div>
+      <div class="fam-guide-line-actions">
+        <button type="button" class="secondary-btn fam-btn-ok">Prix OK</button>
+        <button type="button" class="cancel-btn fam-btn-indispo">Indisponible</button>
+        <details class="fam-guide-line-more">
+          <summary>⋯ Plus</summary>
+          <div class="fam-guide-line-more-menu">
+            <button type="button" class="secondary-btn fam-btn-stock">Il n'y en a que...</button>
+            <button type="button" class="secondary-btn fam-btn-partiel">J'en ai déjà acheté...</button>
+            <button type="button" class="secondary-btn fam-btn-copy">📋 Copier le nom</button>
+          </div>
+        </details>
+      </div>
     </div>`);
+    const menu = $('.fam-guide-line-more', row);
+    const closeMenu = () => { menu.open = false; };
     const input = $('.fam-prix-input', row);
     const confirmerPrix = () => {
       const { valeur, erreur } = parsePrix(input.value);
@@ -302,7 +316,7 @@ function renderGuide(root, achat, familier) {
       if (!Number.isFinite(n) || n < 0) { alert('Quantité invalide'); return; }
       upsertAchat(achat.id, { acquisPartiel: { ...(achat.acquisPartiel || {}), [r.nom]: n } });
     });
-    $('.fam-btn-copy', row).addEventListener('click', () => navigator.clipboard?.writeText(r.nom));
+    $('.fam-btn-copy', row).addEventListener('click', () => { navigator.clipboard?.writeText(r.nom); closeMenu(); });
     lignesRoot.appendChild(row);
   });
 
