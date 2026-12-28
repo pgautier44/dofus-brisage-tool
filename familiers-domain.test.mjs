@@ -305,3 +305,20 @@ describe('rechercheNiveaux', () => {
     assert.equal(rechercheNiveaux(lignes, { 90: { prixMax: 5300000, at: '2020-01-01T00:00:00Z' } }).question.niveau, 90);
   });
 });
+
+describe('niveau plus en vente', () => {
+  test('un prix mis à 0 retire le niveau du calcul et n\'est pas redemandé', () => {
+    const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
+    const toutes = allEffectiveResources(catalogue.ressources, []);
+    const pretes = calcReadyResources(toutes);
+    const [f] = effectiveFamiliers(
+      [{ nom: 'X', annonces: [{ niveau: 0, prix: 500000 }, { niveau: 100, prix: 8500000 }] }],
+      [{ id: 'X#1', familierNom: 'X', niveau: 100, prix: 0 }, { id: 'u', familierNom: 'X', niveau: 85, prix: 3650000 }], [],
+    );
+    assert.deepEqual(operations(f, pretes, catalogue.xpNiveaux).map((o) => o.a), [85]);
+    const lignes = comparerNiveaux(f, 0, pretes, catalogue.xpNiveaux, new Map(toutes.map((r) => [r.nom, r])));
+    const r = rechercheNiveaux(lignes, { 100: { aucun: true, at: new Date().toISOString() } });
+    assert.deepEqual(r.connus.map((l) => l.niveau), [85]);
+    assert.equal(r.question.niveau, 90);
+  });
+});

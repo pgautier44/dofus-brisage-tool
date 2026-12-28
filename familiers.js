@@ -270,6 +270,7 @@ function renderNiveaux(root, familier, op) {
       <input type="text" data-niveau="${l.niveau}" value="${l.prix}" aria-label="Prix HDV au niveau ${l.niveau}">
       <span class="fam-niveau-resultat">${l.benefice != null ? `<strong>${formatKamas(l.benefice)}</strong> de bénéfice` : 'pas assez de ressources connues'}${l.meilleur ? ' <span class="badge fam-badge-achete">le meilleur</span>' : ''}</span>
       ${l.niveau === cible ? '<span class="hint">visé</span>' : achat && l.benefice != null ? `<button type="button" class="secondary-btn" data-viser="${l.niveau}">Viser</button>` : ''}
+      <button type="button" class="fam-lien" data-retirer="${l.niveau}">Plus en vente</button>
     </div>`).join('')}
     ${ecartes.length ? `<p class="hint">Niveaux écartés : ${ecartes.join(', ')}</p>` : ''}
     <div class="fam-niveau-ligne">
@@ -292,6 +293,14 @@ function renderNiveaux(root, familier, op) {
   }
   $$('input[data-niveau]', root).forEach((input) => surEntree(input, () => enregistrerPrix(Number(input.dataset.niveau), input.value)));
   $$('[data-viser]', root).forEach((btn) => btn.addEventListener('click', () => upsertAchat(achat.id, { niveauCible: Number(btn.dataset.viser) })));
+  $$('[data-retirer]', root).forEach((btn) => btn.addEventListener('click', () => {
+    const niveau = Number(btn.dataset.retirer);
+    if (connus.length < 2) { alert("Ajoute d'abord le prix d'un autre niveau en vente."); return; }
+    if (achat && niveau === cible) { alert("C'est le niveau visé : vise d'abord un autre niveau."); return; }
+    familier.annonces.filter((a) => a.niveau === niveau)
+      .forEach((a) => upsertById(state.data.familiersAnnonceOverrides, a.id, { niveau, prix: 0 }, { familierNom: familier.nom }));
+    repondre(niveau, { aucun: true });
+  }));
   const ajouterAutre = () => {
     const niveau = Number($('#fam-autre-niveau', root).value);
     if (!Number.isInteger(niveau) || niveau <= de || niveau > 100) { alert(`Le niveau doit être entre ${de + 1} et 100.`); return; }
