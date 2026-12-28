@@ -205,8 +205,23 @@ function renderVerdict(ligne) {
 }
 
 // ---------- guidage (étapes 2 et 3) ----------
+
+/** XP déjà sécurisée par ce qui a été acheté/nourri jusqu'ici pour cet achat, quelle que
+ *  soit la ressource (même si son prix a depuis changé ou qu'elle est devenue
+ *  indisponible : ce qui est déjà acheté reste acquis). */
+function xpDejaAcquis(achat, resByNom) {
+  const acquis = achat.acquisPartiel || {};
+  return Object.entries(acquis).reduce((s, [nom, qte]) => {
+    const r = resByNom.get(nom);
+    return s + (r ? qte * r.xp : 0);
+  }, 0);
+}
+
 function renderGuide(root, achat, familier) {
-  const besoin = xpNiveaux()[achat.niveauCible] - xpNiveaux()[achat.niveauAchat];
+  const besoinTotal = xpNiveaux()[achat.niveauCible] - xpNiveaux()[achat.niveauAchat];
+  const resByNomAvant = new Map(allRes().map((r) => [r.nom, r]));
+  const acquis = xpDejaAcquis(achat, resByNomAvant);
+  const besoin = Math.max(0, besoinTotal - acquis);
   const plan = planNourriture(besoin, calcRes());
   const ops = operations(familier, calcRes(), xpNiveaux());
   const op = ops.find((o) => o.de === achat.niveauAchat && o.a === achat.niveauCible) || ops[0];
@@ -214,8 +229,11 @@ function renderGuide(root, achat, familier) {
   const resByNom = new Map(allRes().map((r) => [r.nom, r]));
   const lignesConfirmees = plan.lignes.filter((l) => resByNom.get(l.ressource.nom)?.confirmed).length;
 
+  const dejaAcheteEntries = Object.entries(achat.acquisPartiel || {}).filter(([, qte]) => qte > 0);
+
   root.innerHTML = `<div class="fam-guide-section">
     <div class="fam-guide-progress">2. Confirmation des prix — ${lignesConfirmees} / ${plan.lignes.length} confirmés${!plan.complet ? ' <span class="badge no-data">plan incomplet</span>' : ''}</div>
+    ${acquis > 0 ? `<p class="hint">Déjà acquis : ${dejaAcheteEntries.map(([nom, qte]) => `${escapeHtml(nom)} × ${qte}`).join(', ')} (${Math.round(acquis)} XP sur ${besoinTotal} nécessaires) — le reste ci-dessous ne concerne plus que ce qu'il manque.</p>` : ''}
     <div id="fam-guide-lignes"></div>
     <div id="fam-guide-decouvrir"></div>
     <div class="fam-guide-section" id="fam-guide-etapes"></div>
@@ -235,6 +253,7 @@ function renderGuide(root, achat, familier) {
       <button type="button" class="secondary-btn fam-btn-stock">Il n'y en a que...</button>
       <button type="button" class="cancel-btn fam-btn-indispo">Indisponible</button>
       <button type="button" class="secondary-btn fam-btn-copy" title="Copier le nom">📋</button>
+      <button type="button" class="secondary-btn fam-btn-partiel" title="Si tu en as déjà acheté une partie (ex: le prix a changé en cours de route)">J'en ai déjà acheté...</button>
     </div>`);
     const input = $('.fam-prix-input', row);
     const confirmerPrix = () => {
@@ -253,6 +272,14 @@ function renderGuide(root, achat, familier) {
     });
     $('.fam-btn-indispo', row).addEventListener('click', () => {
       updateRes(r.nom, { indisponible: true, indisponibleAt: new Date().toISOString() });
+    });
+    $('.fam-btn-partiel', row).addEventListener('click', () => {
+      const dejaActuel = (achat.acquisPartiel || {})[r.nom] || 0;
+      const s = prompt(`Combien de "${r.nom}" as-tu déjà acheté AU TOTAL pour cette opération (déjà ${dejaActuel}) ?`, String(dejaActuel));
+      if (s === null) return;
+      const n = Number(s);
+      if (!Number.isFinite(n) || n < 0) { alert('Quantité invalide'); return; }
+      upsertAchat(achat.id, { acquisPartiel: { ...(achat.acquisPartiel || {}), [r.nom]: n } });
     });
     $('.fam-btn-copy', row).addEventListener('click', () => navigator.clipboard?.writeText(r.nom));
     lignesRoot.appendChild(row);
