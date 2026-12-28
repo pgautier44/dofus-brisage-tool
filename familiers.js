@@ -263,9 +263,10 @@ function renderGuide(root, achat, familier) {
   plan.lignes.forEach((ligne) => {
     const r = resByNom.get(ligne.ressource.nom);
     const maxLot = op ? prixMaxLot(op.prixMaxParXp, r.xp, r.lot) : null;
+    const dejaAchete = (achat.acquisPartiel || {})[r.nom] || 0;
     const row = h(`<div class="fam-guide-line ${r.confirmed ? 'fam-line-ok' : ''}">
-      <span style="flex:1 1 160px;">${escapeHtml(r.nom)}</span>
-      <span class="hint">${ligne.lots} lot(s) de ${r.lot} (${ligne.quantite})</span>
+      <span style="flex:1 1 160px;">${escapeHtml(r.nom)}${dejaAchete > 0 ? ` <span class="badge fam-badge-confirme" title="Déjà acheté pour cette opération">+${dejaAchete} déjà pris</span>` : ''}</span>
+      <span class="hint">${dejaAchete > 0 ? 'encore ' : ''}${ligne.lots} lot(s) de ${r.lot} (${ligne.quantite}${dejaAchete > 0 ? ' en plus' : ''})</span>
       <input type="text" class="fam-prix-input" value="${r.prixLot ?? ''}" placeholder="prix du lot (Entrée pour valider)">
       <span class="fam-max-price">max ${maxLot != null ? formatKamas(maxLot) : '—'}</span>
       <span class="badge ${r.confirmed ? 'fam-badge-confirme' : 'fam-badge-a-confirmer'}">${r.confirmed ? 'OK' : 'à confirmer'}</span>
@@ -339,7 +340,10 @@ function renderEtapesSteps(root, achat, familier, plan, op) {
   root.innerHTML = `
     <div class="fam-step">
       <h4>1. Acheter la nourriture</h4>
-      ${plan.lignes.map((l) => `<div class="fam-step-check"><label><input type="checkbox" data-nom="${escapeHtml(l.ressource.nom)}" ${achatesSet.has(l.ressource.nom) ? 'checked' : ''}> ${escapeHtml(l.ressource.nom)} × ${l.quantite} (${formatKamas(l.cout)})</label></div>`).join('')}
+      ${plan.lignes.map((l) => {
+        const dejaAchete = (achat.acquisPartiel || {})[l.ressource.nom] || 0;
+        return `<div class="fam-step-check"><label><input type="checkbox" data-nom="${escapeHtml(l.ressource.nom)}" ${achatesSet.has(l.ressource.nom) ? 'checked' : ''}> ${escapeHtml(l.ressource.nom)} × ${l.quantite} (${formatKamas(l.cout)})${dejaAchete > 0 ? ` <span class="badge fam-badge-confirme">+${dejaAchete} déjà pris</span>` : ''}</label></div>`;
+      }).join('')}
     </div>
     <div class="fam-step">
       <h4>2. Acheter le familier (après la nourriture)</h4>
