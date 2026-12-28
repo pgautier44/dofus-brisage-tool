@@ -228,7 +228,7 @@ function renderGuide(root, achat, familier) {
     const row = h(`<div class="fam-guide-line ${r.confirmed ? 'fam-line-ok' : ''}">
       <span style="flex:1 1 160px;">${escapeHtml(r.nom)}</span>
       <span class="hint">${ligne.lots} lot(s) de ${r.lot} (${ligne.quantite})</span>
-      <input type="text" class="fam-prix-input" value="${r.prixLot ?? ''}" placeholder="prix du lot">
+      <input type="text" class="fam-prix-input" value="${r.prixLot ?? ''}" placeholder="prix du lot (Entrée pour valider)">
       <span class="fam-max-price">max ${maxLot != null ? formatKamas(maxLot) : '—'}</span>
       <span class="badge ${r.confirmed ? 'fam-badge-confirme' : 'fam-badge-a-confirmer'}">${r.confirmed ? 'OK' : 'à confirmer'}</span>
       <button type="button" class="secondary-btn fam-btn-ok">Prix OK</button>
@@ -237,11 +237,13 @@ function renderGuide(root, achat, familier) {
       <button type="button" class="secondary-btn fam-btn-copy" title="Copier le nom">📋</button>
     </div>`);
     const input = $('.fam-prix-input', row);
-    $('.fam-btn-ok', row).addEventListener('click', () => {
+    const confirmerPrix = () => {
       const { valeur, erreur } = parsePrix(input.value);
       if (erreur) { alert(erreur); return; }
       updateRes(r.nom, { prixLot: valeur, confirmedAt: new Date().toISOString() });
-    });
+    };
+    $('.fam-btn-ok', row).addEventListener('click', confirmerPrix);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') confirmerPrix(); });
     $('.fam-btn-stock', row).addEventListener('click', () => {
       const s = prompt(`Combien de "${r.nom}" as-tu en stock ?`);
       if (s === null) return;
