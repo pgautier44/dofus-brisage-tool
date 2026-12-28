@@ -9,6 +9,23 @@ import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './f
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
+// Quel familier/opération est affiché est une préférence d'affichage locale (pas une
+// donnée à synchroniser) : sans ça, un rechargement de page ferme silencieusement le
+// guide en cours (prix confirmés, achats partiels...) même si tout est bien enregistré,
+// obligeant à recliquer "Lancer cette opération" pour le reprendre.
+const UI_STATE_KEY = 'familiers:ui-state:v1';
+function loadUiState() {
+  try { return JSON.parse(localStorage.getItem(UI_STATE_KEY)) || {}; } catch { return {}; }
+}
+function saveUiState() {
+  try {
+    localStorage.setItem(UI_STATE_KEY, JSON.stringify({
+      selectedFamilierNom: state.selectedFamilierNom,
+      activeAchatId: state.activeAchatId,
+    }));
+  } catch { /* stockage indisponible, tant pis */ }
+}
+
 const state = {
   catalogue: null,
   data: null,
@@ -151,8 +168,10 @@ function renderClassement() {
         <td style="text-align:right">${(l.operation.marge * 100).toFixed(0)}%</td>
       </tr>`).join('')}</tbody></table>`;
     $$('.fam-row', list).forEach((row) => row.addEventListener('click', () => {
+      if (row.dataset.nom === state.selectedFamilierNom) return; // déjà sélectionné, ne ferme pas le guide ouvert
       state.selectedFamilierNom = row.dataset.nom;
       state.activeAchatId = null;
+      saveUiState();
       render();
     }));
   }
@@ -195,6 +214,7 @@ function renderVerdict(ligne) {
       upsertAchat(id, { familierNom: familier.nom, niveauAchat: op.de, niveauCible: op.a, nourritureAcheteeNoms: [], familierAchete: false, statut: 'prix' }, { id, createdAt: new Date().toISOString() });
     }
     state.activeAchatId = id;
+    saveUiState();
     render();
   });
 
@@ -335,6 +355,7 @@ function renderEtapes(root, achat, familier, plan, op, prixOk) {
     upsertById(state.data.familiersAchats, achat.id, { statut: 'termine' });
     scheduleSave();
     state.activeAchatId = null;
+    saveUiState();
     switchView('ventes');
   });
 }
@@ -579,6 +600,18 @@ async function init() {
   if (familiersData.loadError) $('#fam-load-error').classList.remove('hidden');
   state.data = familiersData.data;
   state.data.deletedIds = state.data.deletedIds || [];
+
+  const saved = loadUiState();
+  if (saved.activeAchatId) {
+    const achat = state.data.familiersAchats.find((a) => a.id === saved.activeAchatId && a.statut !== 'termine');
+    if (achat) {
+      state.activeAchatId = achat.id;
+      state.selectedFamilierNom = achat.familierNom;
+    }
+  } else if (saved.selectedFamilierNom) {
+    state.selectedFamilierNom = saved.selectedFamilierNom;
+  }
+
   render();
   document.body.classList.remove('loading');
 }
