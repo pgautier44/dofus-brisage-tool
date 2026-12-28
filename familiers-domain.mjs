@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, planNourriture, prixVenteMinimum, coutXp } from './familiers-calc.mjs';
+import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE } from './familiers-calc.mjs';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
@@ -247,4 +247,44 @@ export function planAvecAchats(besoin, ressources, achetes, resByNom) {
   const reste = planNourriture(besoin - xpAcquise, ressources.filter((r) => !noms.includes(r.nom)));
   const lignes = [...figees, ...reste.lignes.map((l) => ({ ...l, achetee: false }))];
   return { lignes, cout: lignes.reduce((s, l) => s + l.cout, 0), complet: reste.complet };
+}
+
+export const NIVEAUX_A_COMPARER = [80, 90, 100];
+
+/**
+ * Compare les niveaux de revente possibles depuis le niveau `de`. Ce qui est déjà acheté pour
+ * l'opération en cours compte dans tous les niveaux : c'est dépensé quoi qu'il arrive.
+ * Sans prix connu à un niveau, donne le prix de vente à dépasser pour battre le meilleur.
+ */
+export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, achat = {}) {
+  const annonces = familier.annonces.filter((a) => a.niveau != null && a.prix > 0);
+  const auDepart = annonces.filter((a) => a.niveau === de).map((a) => a.prix);
+  if (!auDepart.length) return [];
+  const prixFamilier = Math.min(...auDepart);
+  let xpPartielle = 0;
+  let coutPartiel = 0;
+  for (const [nom, qte] of Object.entries(achat.acquisPartiel || {})) {
+    const r = resByNom.get(nom);
+    if (!r) continue;
+    xpPartielle += qte * r.xp;
+    if (r.prixLot > 0 && r.lot > 0) coutPartiel += (qte * r.prixLot) / r.lot;
+  }
+  const niveaux = [...new Set([...annonces.map((a) => a.niveau), ...NIVEAUX_A_COMPARER])].filter((n) => n > de).sort((a, b) => a - b);
+  const lignes = niveaux.map((niveau) => {
+    const besoin = Math.max(0, xpNiveaux[niveau] - xpNiveaux[de] - xpPartielle);
+    const plan = planAvecAchats(besoin, ressources, achat.nourritureAchetee || {}, resByNom);
+    const nourriture = plan.cout + coutPartiel;
+    const memeNiveau = annonces.filter((a) => a.niveau === niveau).map((a) => a.prix);
+    const prix = memeNiveau.length ? Math.min(...memeNiveau) : null;
+    // un acheteur prend toujours un niveau supérieur s'il est moins cher
+    const venteMax = Math.min(...annonces.filter((a) => a.niveau >= niveau).map((a) => a.prix)) - 1;
+    const investi = prixFamilier + nourriture;
+    const benefice = prix != null && plan.complet ? venteMax * (1 - TAXE) - investi : null;
+    return { niveau, prix, nourriture, investi, benefice, venteMax, complet: plan.complet };
+  });
+  const meilleur = Math.max(...lignes.filter((l) => l.benefice != null).map((l) => l.benefice));
+  return lignes.map((l) => {
+    const aBattre = l.prix == null && l.complet && Number.isFinite(meilleur) ? Math.floor((meilleur + l.investi) / (1 - TAXE)) + 2 : null;
+    return { ...l, meilleur: l.benefice != null && l.benefice === meilleur, aBattre, impossible: aBattre != null && aBattre > l.venteMax + 1 };
+  });
 }

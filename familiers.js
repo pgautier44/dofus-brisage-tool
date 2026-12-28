@@ -3,7 +3,7 @@ import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
-  planAvecAchats, SALE_STALE_MS,
+  planAvecAchats, comparerNiveaux, SALE_STALE_MS,
 } from './familiers-domain.mjs';
 import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs';
 
@@ -202,6 +202,7 @@ function renderVerdict(ligne) {
     <p class="hint">Investi : ${formatKamas(op.investi)} (familier ${formatKamas(op.prixFamilier)} + nourriture ${formatKamas(op.plan.cout)})<br>
        Récupéré après taxe (${TAXE * 100}%) : ${formatKamas(op.vente * (1 - TAXE))}</p>
     ${court ? `<div class="fam-coup-court"><strong>Coup court possible :</strong> niveau ${court.de} → ${court.a}, bénéfice ${formatKamas(court.benefice)}, marge ${(court.marge * 100).toFixed(1)}%</div>` : ''}
+    <div id="fam-niveaux"></div>
     <div class="form-actions"><button type="button" class="primary-btn" id="fam-lancer-btn">Lancer cette opération</button></div>
     <div id="fam-guide-root"></div>
   `;
@@ -218,10 +219,49 @@ function renderVerdict(ligne) {
     render();
   });
 
+  renderNiveaux($('#fam-niveaux'), familier, op);
+
   if (state.activeAchatId) {
     const achat = state.data.familiersAchats.find((a) => a.id === state.activeAchatId);
     if (achat && achat.familierNom === familier.nom) renderGuide($('#fam-guide-root'), achat, familier);
   }
+}
+
+/** "Jusqu'à quel niveau le monter ?" : tient compte de l'opération en cours s'il y en a une. */
+function renderNiveaux(root, familier, op) {
+  const achat = state.data.familiersAchats.find((a) => a.id === state.activeAchatId && a.familierNom === familier.nom);
+  const de = achat ? achat.niveauAchat : op.de;
+  const cible = achat ? achat.niveauCible : op.a;
+  const lignes = comparerNiveaux(familier, de, calcRes(), xpNiveaux(), new Map(allRes().map((r) => [r.nom, r])), achat);
+  if (!lignes.length) return;
+  const resultat = (l) => {
+    if (!l.complet) return 'pas assez de ressources connues';
+    if (l.benefice != null) return `<strong>${formatKamas(l.benefice)}</strong> de bénéfice${l.meilleur ? ' <span class="badge fam-badge-achete">le meilleur</span>' : ''}`;
+    if (l.impossible) return 'pas intéressant : un niveau supérieur se vend trop peu cher';
+    return l.aBattre != null ? `intéressant à partir de ${formatKamas(l.aBattre)}` : '—';
+  };
+  root.innerHTML = `<div class="fam-niveaux">
+    <strong>Jusqu'à quel niveau le monter ?</strong>
+    <p class="hint">Entre le prix HDV le moins cher à chaque niveau (Entrée pour valider).</p>
+    ${lignes.map((l) => `<div class="fam-niveau-ligne ${l.niveau === cible ? 'fam-niveau-cible' : ''}">
+      <span class="fam-niveau-nom">Niv. ${l.niveau}</span>
+      <input type="text" data-niveau="${l.niveau}" value="${l.prix ?? ''}" placeholder="prix HDV" aria-label="Prix HDV au niveau ${l.niveau}">
+      <span class="fam-niveau-resultat">${resultat(l)}</span>
+      ${l.niveau === cible ? '<span class="hint">visé</span>' : achat && l.benefice != null ? `<button type="button" class="secondary-btn" data-viser="${l.niveau}">Viser</button>` : ''}
+    </div>`).join('')}
+  </div>`;
+  $$('input[data-niveau]', root).forEach((input) => input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const { valeur, erreur } = parsePrix(input.value);
+    if (erreur) { alert(erreur); return; }
+    const niveau = Number(input.dataset.niveau);
+    const existantes = familier.annonces.filter((a) => a.niveau === niveau);
+    const ids = existantes.length ? existantes.map((a) => a.id) : [uid()];
+    ids.forEach((id) => upsertById(state.data.familiersAnnonceOverrides, id, { niveau, prix: valeur }, { familierNom: familier.nom }));
+    scheduleSave();
+    render();
+  }));
+  $$('[data-viser]', root).forEach((btn) => btn.addEventListener('click', () => upsertAchat(achat.id, { niveauCible: Number(btn.dataset.viser) })));
 }
 
 // ---------- guidage (étapes 2 et 3) ----------

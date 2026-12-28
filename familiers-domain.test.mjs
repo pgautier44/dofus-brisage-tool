@@ -1,6 +1,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats } from './familiers-domain.mjs';
+import { readFileSync } from 'node:fs';
+import { operations } from './familiers-calc.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -200,5 +202,39 @@ describe('planAvecAchats', () => {
     const plan = planAvecAchats(100000, base, tout, parNom(base));
     assert.deepEqual(plan.lignes.map((l) => l.ressource.nom), ['A']);
     assert.ok(plan.complet);
+  });
+});
+
+describe('comparerNiveaux', () => {
+  const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
+  const toutes = allEffectiveResources(catalogue.ressources, []);
+  const pretes = calcReadyResources(toutes);
+  const parNom = new Map(toutes.map((r) => [r.nom, r]));
+  const kokulte = { nom: 'Kokulte', annonces: [{ niveau: 0, prix: 1600000 }, { niveau: 100, prix: 8099996 }] };
+  const avec = (niveau, prix) => ({ ...kokulte, annonces: [...kokulte.annonces, { niveau, prix }] });
+  const comparer = (f, achat) => comparerNiveaux(f, 0, pretes, catalogue.xpNiveaux, parNom, achat);
+
+  test('mêmes bénéfices que operations()', () => {
+    const f = avec(80, 5000000);
+    for (const l of comparer(f).filter((x) => x.benefice != null)) {
+      const op = operations(f, pretes, catalogue.xpNiveaux).find((o) => o.de === 0 && o.a === l.niveau);
+      assert.ok(Math.abs(op.benefice - l.benefice) < 0.01);
+    }
+  });
+
+  test('le prix à battre est exactement le seuil où le niveau 80 devient meilleur', () => {
+    const l80 = comparer(kokulte).find((l) => l.niveau === 80);
+    assert.equal(l80.impossible, false);
+    assert.equal(comparer(avec(80, l80.aBattre)).find((l) => l.meilleur).niveau, 80);
+    assert.equal(comparer(avec(80, l80.aBattre - 2)).find((l) => l.meilleur).niveau, 100);
+  });
+
+  test("toute la nourriture déjà achetée : s'arrêter avant ne fait rien économiser", () => {
+    const plan = operations(kokulte, pretes, catalogue.xpNiveaux)[0].plan;
+    const nourritureAchetee = Object.fromEntries(plan.lignes.map((l) => [l.ressource.nom, { lots: l.lots, quantite: l.quantite, cout: l.cout }]));
+    const lignes = comparer(kokulte, { nourritureAchetee });
+    const [l80, l100] = [80, 100].map((n) => lignes.find((l) => l.niveau === n));
+    assert.equal(l80.nourriture, l100.nourriture);
+    assert.ok(l80.aBattre >= 8099996);
   });
 });

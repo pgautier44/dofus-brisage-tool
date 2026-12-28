@@ -94,3 +94,11 @@
   .fam-classement-layout { flex-direction: column; }
   .fam-classement-list { max-height: none; }
 }
+
+.fam-niveaux { border-top: 1px dashed var(--border); margin-top: 10px; padding-top: 10px; }
+.fam-niveaux > .hint { margin: 2px 0 8px; }
+.fam-niveau-ligne { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 0.88rem; }
+.fam-niveau-cible { background: var(--panel); }
+.fam-niveau-nom { width: 58px; font-weight: 600; }
+.fam-niveau-ligne input { width: 110px; }
+.fam-niveau-resultat { flex: 1 1 150px; }
