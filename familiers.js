@@ -317,6 +317,24 @@ function renderGuide(root, achat, familier) {
 function renderEtapes(root, achat, familier, plan, op, prixOk) {
   if (!prixOk) { root.innerHTML = '<p class="fam-step-locked">3. Étapes verrouillées tant que tous les prix ne sont pas confirmés.</p>'; return; }
 
+  if (!op || !op.rentable) {
+    const texte = !op || op.benefice < 0
+      ? `plus rentable du tout (bénéfice ${formatKamas(op?.benefice ?? 0)})`
+      : `trop juste (marge ${(op.marge * 100).toFixed(1)}%, sous le minimum de ${MARGE_MIN * 100}%)`;
+    root.innerHTML = `
+      <div class="fam-step" style="border-color: var(--pas-rentable);">
+        <h4 style="color: var(--pas-rentable);">⚠️ Avec les prix que tu viens de confirmer, cette opération n'est ${texte}.</h4>
+        <p class="hint">Mieux vaut ne pas acheter la nourriture dans ces conditions. Tu peux revenir corriger un prix au-dessus, ou continuer quand même si tu as une bonne raison.</p>
+        <button type="button" class="cancel-btn" id="fam-continuer-quand-meme">Continuer quand même</button>
+      </div>`;
+    $('#fam-continuer-quand-meme', root).addEventListener('click', () => renderEtapesSteps(root, achat, familier, plan, op));
+    return;
+  }
+
+  renderEtapesSteps(root, achat, familier, plan, op);
+}
+
+function renderEtapesSteps(root, achat, familier, plan, op) {
   const achatesSet = new Set(achat.nourritureAcheteeNoms || []);
   root.innerHTML = `
     <div class="fam-step">
