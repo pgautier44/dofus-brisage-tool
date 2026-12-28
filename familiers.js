@@ -3,7 +3,7 @@ import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
-  planAvecAchats, comparerNiveaux, rechercheNiveaux, SALE_STALE_MS,
+  planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, SALE_STALE_MS,
 } from './familiers-domain.mjs';
 import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs';
 
@@ -187,7 +187,7 @@ function renderVerdict(ligne) {
   if (op.benefice < 0) { verdictClass = 'fam-verdict-a-eviter'; verdictTexte = 'À éviter'; }
   else if (op.marge < MARGE_MIN) { verdictClass = 'fam-verdict-trop-juste'; verdictTexte = 'Trop juste'; }
 
-  const toutesOps = operations(familier, calcRes(), xpNiveaux());
+  const toutesOps = operations(sansAnnoncesInutiles(familier), calcRes(), xpNiveaux());
   const court = coupCourt(toutesOps, op);
 
   panel.innerHTML = `
@@ -227,88 +227,66 @@ function renderVerdict(ligne) {
   }
 }
 
+let focusSaisieAnnonce = false;
+
 /** "Jusqu'à quel niveau le monter ?" : tient compte de l'opération en cours s'il y en a une. */
 function renderNiveaux(root, familier, op) {
   const achat = state.data.familiersAchats.find((a) => a.id === state.activeAchatId && a.familierNom === familier.nom);
   const de = achat ? achat.niveauAchat : op.de;
   const cible = achat ? achat.niveauCible : op.a;
-  const lignes = comparerNiveaux(familier, de, calcRes(), xpNiveaux(), new Map(allRes().map((r) => [r.nom, r])), achat);
+  const { lignes, meilleur, prixArret, termine } = comparerNiveaux(familier, de, calcRes(), xpNiveaux(), new Map(allRes().map((r) => [r.nom, r])), achat);
   if (!lignes.length) return;
-  const reponses = state.data.familiersFamilierMeta.find((m) => m.id === familier.nom)?.reponsesNiveaux || {};
-  const { connus, ecartes, question, meilleur } = rechercheNiveaux(lignes, reponses);
-  const repondre = (niveau, reponse) => updateFamilierMeta(familier.nom, { reponsesNiveaux: { ...reponses, [niveau]: { ...reponse, at: new Date().toISOString() } } });
-  const enregistrerPrix = (niveau, texte) => {
-    const { valeur, erreur } = parsePrix(texte);
-    if (erreur) { alert(erreur); return; }
+
+  const enregistrerPrix = (niveau, prix) => {
     const existantes = familier.annonces.filter((a) => a.niveau === niveau);
     const ids = existantes.length ? existantes.map((a) => a.id) : [uid()];
-    ids.forEach((id) => upsertById(state.data.familiersAnnonceOverrides, id, { niveau, prix: valeur }, { familierNom: familier.nom }));
+    ids.forEach((id) => upsertById(state.data.familiersAnnonceOverrides, id, { niveau, prix }, { familierNom: familier.nom }));
     scheduleSave();
     render();
   };
 
-  const blocQuestion = question ? `<div class="fam-question">
-      <div><strong>${question.aBattre != null
-        ? `Le moins cher au niveau ${question.niveau} est-il à ${formatKamas(question.aBattre)} ou plus ?`
-        : `Quel est le prix le moins cher au niveau ${question.niveau} ?`}</strong></div>
-      <div class="fam-question-actions">
-        <input type="text" id="fam-question-prix" placeholder="prix HDV" aria-label="Prix HDV au niveau ${question.niveau}">
-        <button type="button" class="primary-btn" id="fam-question-oui">Valider</button>
-        ${question.aBattre != null ? '<button type="button" class="secondary-btn" id="fam-question-non">Non, moins cher</button>' : ''}
-        <button type="button" class="cancel-btn" id="fam-question-aucun">Aucun en vente</button>
-      </div>
-    </div>` : meilleur ? `<div class="fam-question fam-question-fin"><strong>${meilleur.benefice > 0
-      ? `Meilleur niveau : ${meilleur.niveau}, bénéfice ${formatKamas(meilleur.benefice)}`
-      : 'Aucun niveau rentable avec ces prix'}</strong></div>` : '';
+  let verdict = 'Aucun niveau rentable pour le moment';
+  if (meilleur?.rentable) verdict = `Meilleur niveau : ${meilleur.niveau}, bénéfice ${formatKamas(meilleur.benefice)}`;
+  else if (meilleur?.benefice > 0) verdict = `Meilleur niveau : ${meilleur.niveau}, mais trop juste (bénéfice ${formatKamas(meilleur.benefice)})`;
 
   root.innerHTML = `<div class="fam-niveaux">
     <strong>Jusqu'à quel niveau le monter ?</strong>
-    ${blocQuestion}
-    <p class="hint">Prix connus (vérifie-les d'abord ; Entrée pour corriger) :</p>
-    ${connus.map((l) => `<div class="fam-niveau-ligne ${l.niveau === cible ? 'fam-niveau-cible' : ''}">
-      <span class="fam-niveau-nom">Niv. ${l.niveau}</span>
-      <input type="text" data-niveau="${l.niveau}" value="${l.prix}" aria-label="Prix HDV au niveau ${l.niveau}">
-      <span class="fam-niveau-resultat">${l.benefice != null ? `<strong>${formatKamas(l.benefice)}</strong> de bénéfice` : 'pas assez de ressources connues'}${l.meilleur ? ' <span class="badge fam-badge-achete">le meilleur</span>' : ''}</span>
-      ${l.niveau === cible ? '<span class="hint">visé</span>' : achat && l.benefice != null ? `<button type="button" class="secondary-btn" data-viser="${l.niveau}">Viser</button>` : ''}
-      <button type="button" class="fam-lien" data-retirer="${l.niveau}">Plus en vente</button>
-    </div>`).join('')}
-    ${ecartes.length ? `<p class="hint">Niveaux écartés : ${ecartes.join(', ')}</p>` : ''}
-    <div class="fam-niveau-ligne">
-      <span>Autre niveau</span>
-      <input type="number" id="fam-autre-niveau" min="${de + 1}" max="100" aria-label="Autre niveau">
-      <input type="text" id="fam-autre-prix" placeholder="prix HDV" aria-label="Prix HDV de cet autre niveau">
-      <button type="button" class="secondary-btn" id="fam-autre-ajouter">Ajouter</button>
+    <p class="hint">Pars du plus haut niveau en vente et descends. Une annonce à la fois, sans capacité : niveau, espace, prix.</p>
+    <div class="fam-saisie">
+      <input type="text" id="fam-saisie-annonce" placeholder="ex : 83 3,5M" autocomplete="off" aria-label="Annonce : niveau puis prix">
+      <button type="button" class="primary-btn" id="fam-saisie-ajouter">Ajouter</button>
     </div>
-    ${Object.keys(reponses).length ? '<button type="button" class="fam-lien" id="fam-recherche-reset">Recommencer la recherche</button>' : ''}
+    <div class="fam-bilan ${meilleur?.rentable ? 'fam-bilan-ok' : ''}">
+      <strong>${verdict}</strong>
+      <div>${termine ? '✓ Tu peux arrêter : les niveaux en dessous ne feront pas mieux.' : `Continue jusqu'à une annonce à ${formatKamas(prixArret)} ou moins.`}</div>
+    </div>
+    ${lignes.map((l) => `<div class="fam-niveau-ligne ${l.niveau === cible ? 'fam-niveau-cible' : ''}">
+      <span class="fam-niveau-nom">Niv. ${l.niveau}</span>
+      <span class="fam-niveau-prix">${formatKamas(l.prix)}</span>
+      <span class="fam-niveau-resultat">${l.battuPar != null ? `ignoré : le ${l.battuPar} est moins cher` : l.benefice == null ? 'pas assez de ressources connues' : `<strong>${formatKamas(l.benefice)}</strong> de bénéfice`}${l === meilleur ? ' <span class="badge fam-badge-achete">le meilleur</span>' : ''}</span>
+      ${l.niveau === cible ? '<span class="hint">visé</span>' : achat && l.benefice != null ? `<button type="button" class="secondary-btn" data-viser="${l.niveau}">Viser</button>` : ''}
+      <button type="button" class="fam-lien" data-retirer="${l.niveau}" title="Plus en vente" aria-label="Retirer le niveau ${l.niveau}">✕</button>
+    </div>`).join('')}
   </div>`;
 
-  const surEntree = (input, action) => input.addEventListener('keydown', (e) => { if (e.key === 'Enter') action(); });
-  if (question) {
-    const prix = $('#fam-question-prix', root);
-    const valider = () => enregistrerPrix(question.niveau, prix.value);
-    surEntree(prix, valider);
-    $('#fam-question-oui', root).addEventListener('click', valider);
-    $('#fam-question-non', root)?.addEventListener('click', () => repondre(question.niveau, { prixMax: question.aBattre - 1 }));
-    $('#fam-question-aucun', root).addEventListener('click', () => repondre(question.niveau, { aucun: true }));
-  }
-  $$('input[data-niveau]', root).forEach((input) => surEntree(input, () => enregistrerPrix(Number(input.dataset.niveau), input.value)));
+  const saisie = $('#fam-saisie-annonce', root);
+  const ajouter = () => {
+    const { niveau, prix, erreur } = parseAnnonce(saisie.value);
+    if (erreur) { alert(erreur); return; }
+    focusSaisieAnnonce = true;
+    enregistrerPrix(niveau, prix);
+  };
+  saisie.addEventListener('keydown', (e) => { if (e.key === 'Enter') ajouter(); });
+  $('#fam-saisie-ajouter', root).addEventListener('click', ajouter);
+  if (focusSaisieAnnonce) { focusSaisieAnnonce = false; saisie.focus({ preventScroll: true }); }
+
   $$('[data-viser]', root).forEach((btn) => btn.addEventListener('click', () => upsertAchat(achat.id, { niveauCible: Number(btn.dataset.viser) })));
   $$('[data-retirer]', root).forEach((btn) => btn.addEventListener('click', () => {
     const niveau = Number(btn.dataset.retirer);
-    if (connus.length < 2) { alert("Ajoute d'abord le prix d'un autre niveau en vente."); return; }
+    if (lignes.length < 2) { alert("Ajoute d'abord une autre annonce."); return; }
     if (achat && niveau === cible) { alert("C'est le niveau visé : vise d'abord un autre niveau."); return; }
-    familier.annonces.filter((a) => a.niveau === niveau)
-      .forEach((a) => upsertById(state.data.familiersAnnonceOverrides, a.id, { niveau, prix: 0 }, { familierNom: familier.nom }));
-    repondre(niveau, { aucun: true });
+    enregistrerPrix(niveau, 0);
   }));
-  const ajouterAutre = () => {
-    const niveau = Number($('#fam-autre-niveau', root).value);
-    if (!Number.isInteger(niveau) || niveau <= de || niveau > 100) { alert(`Le niveau doit être entre ${de + 1} et 100.`); return; }
-    enregistrerPrix(niveau, $('#fam-autre-prix', root).value);
-  };
-  surEntree($('#fam-autre-prix', root), ajouterAutre);
-  $('#fam-autre-ajouter', root).addEventListener('click', ajouterAutre);
-  $('#fam-recherche-reset', root)?.addEventListener('click', () => updateFamilierMeta(familier.nom, { reponsesNiveaux: {} }));
 }
 
 // ---------- guidage (étapes 2 et 3) ----------

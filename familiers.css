@@ -91,8 +91,9 @@
 .fam-stale { color: var(--rel-pas-rentable); font-size: 0.78rem; }
 
 @media (max-width: 760px) {
-  .fam-classement-layout { flex-direction: column; }
-  .fam-classement-list { max-height: none; }
+  .fam-classement-layout { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+  .fam-classement-list { max-height: 40vh; flex: none; }
+  #fam-verdict-panel { flex: none; min-width: 0; }
 }
 
 .fam-niveaux { border-top: 1px dashed var(--border); margin-top: 10px; padding-top: 10px; }
@@ -100,10 +101,9 @@
 .fam-niveau-ligne { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 0.88rem; }
 .fam-niveau-cible { background: var(--panel); }
 .fam-niveau-nom { width: 58px; font-weight: 600; }
-.fam-niveau-ligne input { width: 110px; }
+.fam-niveau-prix { width: 90px; color: var(--text-dim); }
 .fam-niveau-resultat { flex: 1 1 150px; }
-.fam-niveau-ligne input[type="number"] { width: 64px; }
-.fam-question { background: var(--panel); border: 2px solid var(--rel-pas-rentable); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
-.fam-question-fin { border-color: var(--rentable); }
-.fam-question-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.fam-question-actions input { width: 130px; }
+.fam-saisie { display: flex; gap: 8px; }
+.fam-saisie input { flex: 1; min-width: 0; font-size: 1rem; }
+.fam-bilan { background: var(--panel); border: 2px solid var(--rel-pas-rentable); border-radius: 8px; padding: 10px 12px; margin: 10px 0; font-size: 0.9rem; }
+.fam-bilan-ok { border-color: var(--rentable); }

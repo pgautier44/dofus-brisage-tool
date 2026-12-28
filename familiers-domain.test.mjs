@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { operations } from './familiers-calc.mjs';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, rechercheNiveaux } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -205,120 +205,89 @@ describe('planAvecAchats', () => {
   });
 });
 
+describe('parseAnnonce', () => {
+  test('lit niveau et prix à la française', () => {
+    assert.deepEqual(parseAnnonce('83 3,5M'), { niveau: 83, prix: 3500000 });
+    assert.deepEqual(parseAnnonce(' 100 8 500 000 '), { niveau: 100, prix: 8500000 });
+    assert.deepEqual(parseAnnonce('71 2900000'), { niveau: 71, prix: 2900000 });
+  });
+  test('refuse une saisie incomplète ou un niveau impossible', () => {
+    for (const t of ['', '83', '3500000', '101 5M', '83 abc', '83 -5']) assert.ok(parseAnnonce(t).erreur, t);
+  });
+});
+
 describe('comparerNiveaux', () => {
   const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
   const toutes = allEffectiveResources(catalogue.ressources, []);
   const pretes = calcReadyResources(toutes);
   const parNom = new Map(toutes.map((r) => [r.nom, r]));
-  const kokulte = { nom: 'Kokulte', annonces: [{ niveau: 0, prix: 1600000 }, { niveau: 100, prix: 8099996 }] };
-  const avec = (niveau, prix) => ({ ...kokulte, annonces: [...kokulte.annonces, { niveau, prix }] });
-  const comparer = (f, achat) => comparerNiveaux(f, 0, pretes, catalogue.xpNiveaux, parNom, achat);
+  const familier = (hdv) => ({ nom: 'X', annonces: [{ niveau: 0, prix: 500000 }, ...Object.entries(hdv).map(([n, prix]) => ({ niveau: Number(n), prix }))] });
+  const comparer = (hdv, achat) => comparerNiveaux(familier(hdv), 0, pretes, catalogue.xpNiveaux, parNom, achat);
 
-  test('mêmes bénéfices que operations()', () => {
-    const f = avec(80, 5000000);
-    for (const l of comparer(f).filter((x) => x.benefice != null)) {
-      const op = operations(f, pretes, catalogue.xpNiveaux).find((o) => o.de === 0 && o.a === l.niveau);
-      assert.ok(Math.abs(op.benefice - l.benefice) < 0.01);
+  test('mêmes bénéfices que operations(), à des niveaux quelconques', () => {
+    const hdv = { 100: 8500000, 85: 3650000, 83: 3800000, 71: 2900000, 47: 1200000 };
+    const ops = operations(sansAnnoncesInutiles(familier(hdv)), pretes, catalogue.xpNiveaux);
+    const { lignes } = comparer(hdv);
+    assert.deepEqual(lignes.map((l) => l.niveau), [100, 85, 83, 71, 47]);
+    for (const l of lignes) {
+      const op = ops.find((o) => o.de === 0 && o.a === l.niveau);
+      if (l.niveau === 83) { assert.equal(op, undefined); assert.equal(l.benefice, null); continue; }
+      assert.ok(Math.abs(op.benefice - l.benefice) < 0.01, `niveau ${l.niveau}`);
+      assert.equal(op.rentable, l.rentable);
     }
   });
 
-  test('le prix à battre est exactement le seuil où le niveau 80 devient meilleur', () => {
-    const l80 = comparer(kokulte).find((l) => l.niveau === 80);
-    assert.equal(comparer(avec(80, l80.aBattre)).find((l) => l.meilleur).niveau, 80);
-    assert.equal(comparer(avec(80, l80.aBattre - 2)).find((l) => l.meilleur).niveau, 100);
+  test("signale une annonce plus chère qu'un niveau supérieur", () => {
+    const { lignes } = comparer({ 85: 3650000, 83: 3800000, 71: 2900000 });
+    assert.deepEqual(lignes.map((l) => l.battuPar), [null, 85, null]);
+  });
+
+  test('le classement vise le même niveau que la comparaison', () => {
+    const f = familier({ 85: 4700000, 83: 5000000, 71: 3900000 });
+    const [ligne] = classement([f], pretes, catalogue.xpNiveaux);
+    assert.equal(ligne.operation.a, comparer({ 85: 4700000, 83: 5000000, 71: 3900000 }).meilleur.niveau);
+  });
+
+  test("s'arrêter à prixArret donne le même meilleur niveau que tout saisir", () => {
+    let graine = 11;
+    const alea = () => { graine = (graine * 16807) % 2147483647; return graine / 2147483647; };
+    let arrets = 0;
+    for (let i = 0; i < 40; i++) {
+      const hdv = {};
+      let prix = 4000000 + alea() * 6000000;
+      for (let n = 100; n > 0; n -= 1 + Math.floor(alea() * 12)) {
+        hdv[n] = Math.round(prix * (alea() < 0.2 ? 1.4 : 1));
+        prix *= 0.6 + 0.4 * alea();
+      }
+      const saisi = {};
+      let r;
+      for (const n of Object.keys(hdv).map(Number).sort((a, b) => b - a)) {
+        saisi[n] = hdv[n];
+        r = comparer(saisi);
+        if (r.termine) { arrets += 1; break; }
+      }
+      const tout = comparer(hdv);
+      if (tout.meilleur.benefice > 0) assert.ok(Math.abs(r.meilleur.benefice - tout.meilleur.benefice) < 0.01);
+      else assert.ok(r.meilleur.benefice <= 0);
+    }
+    assert.ok(arrets > 20);
   });
 
   test("toute la nourriture déjà achetée : s'arrêter avant ne fait rien économiser", () => {
-    const plan = operations(kokulte, pretes, catalogue.xpNiveaux)[0].plan;
+    const f = { 100: 8500000, 80: 5000000 };
+    const plan = operations(familier(f), pretes, catalogue.xpNiveaux).find((o) => o.a === 100).plan;
     const nourritureAchetee = Object.fromEntries(plan.lignes.map((l) => [l.ressource.nom, { lots: l.lots, quantite: l.quantite, cout: l.cout }]));
-    const lignes = comparer(kokulte, { nourritureAchetee });
-    const [l80, l100] = [80, 100].map((n) => lignes.find((l) => l.niveau === n));
-    assert.equal(l80.nourriture, l100.nourriture);
-    assert.ok(l80.aBattre >= 8099996);
-  });
-});
-
-describe('rechercheNiveaux', () => {
-  const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
-  const toutes = allEffectiveResources(catalogue.ressources, []);
-  const pretes = calcReadyResources(toutes);
-  const parNom = new Map(toutes.map((r) => [r.nom, r]));
-  const at = new Date().toISOString();
-
-  /** Répond comme le ferait un joueur devant l'HDV, avec un prix réel par niveau. */
-  const jouer = (hdv) => {
-    const annonces = [{ niveau: 0, prix: 1600000 }, { niveau: 100, prix: hdv[100] }];
-    const reponses = {};
-    let questions = 0;
-    for (;;) {
-      const lignes = comparerNiveaux({ annonces }, 0, pretes, catalogue.xpNiveaux, parNom);
-      const r = rechercheNiveaux(lignes, reponses);
-      if (!r.question) return { niveau: r.meilleur.niveau, questions };
-      questions += 1;
-      assert.ok(questions <= 9);
-      const { niveau, aBattre } = r.question;
-      if (hdv[niveau] == null) reponses[niveau] = { aucun: true, at };
-      else if (hdv[niveau] >= aBattre) annonces.push({ niveau, prix: hdv[niveau] });
-      else reponses[niveau] = { prixMax: aBattre - 1, at };
-    }
-  };
-  /** Référence : tous les prix connus d'avance. */
-  const complet = (hdv) => {
-    const annonces = [{ niveau: 0, prix: 1600000 }, ...Object.entries(hdv).filter(([, p]) => p != null).map(([n, prix]) => ({ niveau: Number(n), prix }))];
-    return comparerNiveaux({ annonces }, 0, pretes, catalogue.xpNiveaux, parNom).find((l) => l.meilleur).niveau;
-  };
-
-  test('trouve le même niveau que si tous les prix étaient saisis', () => {
-    let graine = 7;
-    const alea = () => { graine = (graine * 16807) % 2147483647; return graine / 2147483647; };
-    const trouves = new Set();
-    for (let i = 0; i < 60; i++) {
-      const hdv = {};
-      let prix = 8099996;
-      for (let n = 100; n >= 10; n -= 10) {
-        hdv[n] = n < 100 && alea() < 0.15 ? null : Math.round(prix);
-        prix *= 0.65 + 0.35 * alea();
-      }
-      const { niveau } = jouer(hdv);
-      assert.equal(niveau, complet(hdv));
-      trouves.add(niveau);
-    }
-    assert.ok(trouves.size >= 4);
+    const { lignes, meilleur } = comparer(f, { nourritureAchetee });
+    assert.equal(lignes[0].nourriture, lignes[1].nourriture);
+    assert.equal(meilleur.niveau, 100);
   });
 
-  test('un niveau 30 peut gagner', () => {
-    assert.equal(jouer({ 100: 8099996, 90: 5200000, 80: 4100000, 70: 3650000, 60: 3520000, 50: 3460000, 40: 3445000, 30: 3444000, 20: 2000000, 10: 1700000 }).niveau, 30);
-  });
-
-  test("s'arrête dès que les niveaux restants ne peuvent plus gagner", () => {
-    const annonces = [{ niveau: 0, prix: 1600000 }, { niveau: 80, prix: 3400000 }, { niveau: 100, prix: 8099996 }];
-    const lignes = comparerNiveaux({ annonces }, 0, pretes, catalogue.xpNiveaux, parNom);
-    const r = rechercheNiveaux(lignes, { 90: { prixMax: 5300000, at } });
-    assert.equal(r.question, null);
-    assert.equal(r.meilleur.niveau, 100);
-  });
-
-  test('un "Non" de plus de 3 jours est redemandé', () => {
-    const annonces = [{ niveau: 0, prix: 1600000 }, { niveau: 100, prix: 8099996 }];
-    const lignes = comparerNiveaux({ annonces }, 0, pretes, catalogue.xpNiveaux, parNom);
-    assert.equal(rechercheNiveaux(lignes, { 90: { prixMax: 5300000, at } }).question.niveau, 80);
-    assert.equal(rechercheNiveaux(lignes, { 90: { prixMax: 5300000, at: '2020-01-01T00:00:00Z' } }).question.niveau, 90);
-  });
-});
-
-describe('niveau plus en vente', () => {
-  test('un prix mis à 0 retire le niveau du calcul et n\'est pas redemandé', () => {
-    const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
-    const toutes = allEffectiveResources(catalogue.ressources, []);
-    const pretes = calcReadyResources(toutes);
+  test('un prix mis à 0 (plus en vente) retire le niveau', () => {
     const [f] = effectiveFamiliers(
       [{ nom: 'X', annonces: [{ niveau: 0, prix: 500000 }, { niveau: 100, prix: 8500000 }] }],
       [{ id: 'X#1', familierNom: 'X', niveau: 100, prix: 0 }, { id: 'u', familierNom: 'X', niveau: 85, prix: 3650000 }], [],
     );
     assert.deepEqual(operations(f, pretes, catalogue.xpNiveaux).map((o) => o.a), [85]);
-    const lignes = comparerNiveaux(f, 0, pretes, catalogue.xpNiveaux, new Map(toutes.map((r) => [r.nom, r])));
-    const r = rechercheNiveaux(lignes, { 100: { aucun: true, at: new Date().toISOString() } });
-    assert.deepEqual(r.connus.map((l) => l.niveau), [85]);
-    assert.equal(r.question.niveau, 90);
+    assert.deepEqual(comparerNiveaux(f, 0, pretes, catalogue.xpNiveaux, parNom).lignes.map((l) => l.niveau), [85]);
   });
 });

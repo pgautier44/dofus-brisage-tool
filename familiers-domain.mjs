@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE } from './familiers-calc.mjs';
+import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
@@ -194,12 +194,20 @@ export function parseCollage(texte, familiersConnus) {
 
 // ---------- Classement ----------
 
+/** Retire les annonces au moins aussi chères qu'un niveau supérieur : personne n'achète un 83
+ *  quand un 85 coûte le même prix ou moins, donc elles n'indiquent pas un prix de vente. */
+export function sansAnnoncesInutiles(familier) {
+  const annonces = familier.annonces.filter((a) => a.niveau == null
+    || !familier.annonces.some((b) => b.niveau > a.niveau && b.prix > 0 && b.prix <= a.prix));
+  return { ...familier, annonces };
+}
+
 export function classement(familiers, ressources, xpNiveaux, now = Date.now()) {
   const lignes = [];
   for (const familier of familiers) {
     // Toutes les opérations (pas seulement celles qui achètent au niveau 0) : il n'y a pas
     // toujours un exemplaire en vente exactement au niveau 0 sur l'HDV.
-    const ops = operations(familier, ressources, xpNiveaux);
+    const ops = operations(sansAnnoncesInutiles(familier), ressources, xpNiveaux);
     const best = ops.sort((a, b) => b.benefice - a.benefice)[0];
     if (!best) continue;
     const prix100 = familier.annonces.find((a) => a.niveau === 100)?.prix ?? null;
@@ -249,17 +257,25 @@ export function planAvecAchats(besoin, ressources, achetes, resByNom) {
   return { lignes, cout: lignes.reduce((s, l) => s + l.cout, 0), complet: reste.complet };
 }
 
-export const NIVEAUX_A_COMPARER = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+/** Lit une annonce saisie d'un trait : "83 3,5M" -> { niveau: 83, prix: 3500000 }. */
+export function parseAnnonce(texte) {
+  const m = String(texte || '').trim().match(/^(\d{1,3})\s+(.+)$/);
+  if (!m) return { erreur: 'Tape le niveau, un espace, puis le prix. Exemple : 83 3,5M' };
+  const niveau = Number(m[1]);
+  if (niveau > 100) return { erreur: 'Le niveau doit être entre 0 et 100.' };
+  const { valeur, erreur } = parsePrix(m[2]);
+  return erreur ? { erreur } : { niveau, prix: valeur };
+}
 
 /**
- * Compare les niveaux de revente possibles depuis le niveau `de`. Ce qui est déjà acheté pour
- * l'opération en cours compte dans tous les niveaux : c'est dépensé quoi qu'il arrive.
- * Sans prix connu à un niveau, donne le prix de vente à dépasser pour battre le meilleur.
+ * Compare les niveaux de revente en vente à l'HDV, depuis le niveau `de`. Ce qui est déjà acheté
+ * pour l'opération en cours compte à tous les niveaux : c'est dépensé quoi qu'il arrive.
+ * prixArret : sous ce prix, même avec une nourriture gratuite, aucune annonce ne peut faire mieux.
  */
 export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, achat = {}) {
   const annonces = familier.annonces.filter((a) => a.niveau != null && a.prix > 0);
   const auDepart = annonces.filter((a) => a.niveau === de).map((a) => a.prix);
-  if (!auDepart.length) return [];
+  if (!auDepart.length) return { lignes: [], meilleur: null, prixArret: null, termine: false };
   const prixFamilier = Math.min(...auDepart);
   let xpPartielle = 0;
   let coutPartiel = 0;
@@ -269,47 +285,19 @@ export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, a
     xpPartielle += qte * r.xp;
     if (r.prixLot > 0 && r.lot > 0) coutPartiel += (qte * r.prixLot) / r.lot;
   }
-  const niveaux = [...new Set([...annonces.map((a) => a.niveau), ...NIVEAUX_A_COMPARER])].filter((n) => n > de).sort((a, b) => a - b);
+  const nourriturePour = (besoin) => planAvecAchats(Math.max(0, besoin), ressources, achat.nourritureAchetee || {}, resByNom);
+  const niveaux = [...new Set(annonces.map((a) => a.niveau))].filter((n) => n > de).sort((a, b) => b - a);
   const lignes = niveaux.map((niveau) => {
-    const besoin = Math.max(0, xpNiveaux[niveau] - xpNiveaux[de] - xpPartielle);
-    const plan = planAvecAchats(besoin, ressources, achat.nourritureAchetee || {}, resByNom);
+    const plan = nourriturePour(xpNiveaux[niveau] - xpNiveaux[de] - xpPartielle);
     const nourriture = plan.cout + coutPartiel;
-    const memeNiveau = annonces.filter((a) => a.niveau === niveau).map((a) => a.prix);
-    const prix = memeNiveau.length ? Math.min(...memeNiveau) : null;
-    // un acheteur prend toujours un niveau supérieur s'il est moins cher
-    const venteMax = Math.min(...annonces.filter((a) => a.niveau >= niveau).map((a) => a.prix)) - 1;
+    const prix = Math.min(...annonces.filter((a) => a.niveau === niveau).map((a) => a.prix));
+    const concurrent = annonces.filter((a) => a.niveau > niveau && a.prix <= prix).sort((a, b) => a.prix - b.prix)[0] || null;
     const investi = prixFamilier + nourriture;
-    const benefice = prix != null && plan.complet ? venteMax * (1 - TAXE) - investi : null;
-    return { niveau, prix, nourriture, investi, benefice, venteMax, complet: plan.complet };
+    const benefice = plan.complet && !concurrent ? (prix - 1) * (1 - TAXE) - investi : null;
+    return { niveau, prix, nourriture, investi, benefice, rentable: benefice != null && benefice / investi >= MARGE_MIN, battuPar: concurrent?.niveau ?? null };
   });
-  const meilleur = Math.max(...lignes.filter((l) => l.benefice != null).map((l) => l.benefice));
-  return lignes.map((l) => {
-    const aBattre = l.prix == null && l.complet && Number.isFinite(meilleur) ? Math.floor((meilleur + l.investi) / (1 - TAXE)) + 2 : null;
-    return { ...l, meilleur: l.benefice != null && l.benefice === meilleur, aBattre };
-  });
-}
-
-/**
- * Recherche du meilleur niveau en descendant depuis 100, une question à la fois.
- * reponses : niveau -> { prixMax, at } ("Non", le moins cher est sous ce prix) ou { aucun, at }.
- * Un niveau inférieur ne se vend pas plus cher qu'un niveau supérieur : chaque prix connu ou
- * refusé plafonne donc tous les niveaux du dessous, ce qui en écarte sans avoir à les demander.
- */
-export function rechercheNiveaux(lignes, reponses = {}, now = Date.now()) {
-  let plafond = Infinity;
-  let question = null;
-  const connus = [];
-  const ecartes = [];
-  for (const l of [...lignes].sort((a, b) => b.niveau - a.niveau)) {
-    if (l.prix != null) {
-      plafond = Math.min(plafond, l.prix);
-      connus.push(l);
-      continue;
-    }
-    const reponse = isFresh(reponses[l.niveau]?.at, STALE_PRICE_MS, now) ? reponses[l.niveau] : null;
-    if (reponse?.prixMax != null) plafond = Math.min(plafond, reponse.prixMax);
-    if (!l.complet || reponse?.aucun || (l.aBattre != null && l.aBattre > plafond)) ecartes.push(l.niveau);
-    else if (!question) question = l;
-  }
-  return { connus, ecartes, question, meilleur: connus.find((l) => l.meilleur) || null };
+  const meilleur = lignes.filter((l) => l.benefice != null).sort((a, b) => b.benefice - a.benefice)[0] || null;
+  const dejaDepense = prixFamilier + coutPartiel + nourriturePour(0).cout;
+  const prixArret = Math.floor((Math.max(0, meilleur?.benefice ?? 0) + dejaDepense) / (1 - TAXE)) + 1;
+  return { lignes, meilleur, prixArret, termine: lignes.some((l) => l.prix <= prixArret) };
 }
