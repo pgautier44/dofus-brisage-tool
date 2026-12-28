@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, prixVenteMinimum, coutXp } from './familiers-calc.mjs';
+import { operations, planNourriture, prixVenteMinimum, coutXp } from './familiers-calc.mjs';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
@@ -224,4 +224,27 @@ export function coupCourt(ops, meilleur) {
 
 export function enAttenteDeNiveau(familier) {
   return familier.annonces.filter((a) => a.niveau === null);
+}
+
+/**
+ * Plan de nourriture tenant compte des lignes déjà achetées (figées : nom -> { lots, quantite, cout }).
+ * Tant que le plan contient toujours ces lignes à l'identique, il est gardé tel quel, sinon chaque
+ * case cochée ferait bouger les autres quantités. S'il a changé, seul le reste est recalculé.
+ */
+export function planAvecAchats(besoin, ressources, achetes, resByNom) {
+  const noms = Object.keys(achetes).filter((nom) => resByNom.has(nom));
+  const plan = planNourriture(besoin, ressources);
+  const parNom = new Map(plan.lignes.map((l) => [l.ressource.nom, l]));
+  if (noms.every((nom) => parNom.get(nom)?.quantite === achetes[nom].quantite)) {
+    const lignes = plan.lignes.map((l) => {
+      const achat = noms.includes(l.ressource.nom) ? achetes[l.ressource.nom] : null;
+      return achat ? { ...l, ...achat, achetee: true } : { ...l, achetee: false };
+    });
+    return { ...plan, lignes, cout: lignes.reduce((s, l) => s + l.cout, 0) };
+  }
+  const figees = noms.map((nom) => ({ ressource: resByNom.get(nom), ...achetes[nom], achetee: true }));
+  const xpAcquise = figees.reduce((s, l) => s + Math.floor(l.quantite * l.ressource.xp + 1e-6), 0);
+  const reste = planNourriture(besoin - xpAcquise, ressources.filter((r) => !noms.includes(r.nom)));
+  const lignes = [...figees, ...reste.lignes.map((l) => ({ ...l, achetee: false }))];
+  return { lignes, cout: lignes.reduce((s, l) => s + l.cout, 0), complet: reste.complet };
 }

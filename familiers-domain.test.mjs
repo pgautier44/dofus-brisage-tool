@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, effectiveFamiliers, formatKamas, aVerifier, classement } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -166,5 +166,39 @@ describe('formatKamas', () => {
     assert.equal(formatKamas(null), '—');
     assert.equal(formatKamas(undefined), '—');
     assert.equal(formatKamas(NaN), '—');
+  });
+});
+
+describe('planAvecAchats', () => {
+  const res = (nom, prixLot) => ({ nom, xp: 100, lot: 10, prixLot, stock: null, indisponible: false });
+  const base = [res('A', 1000), res('B', 2000), res('C', 3000), res('D', 4000), res('E', 5000)];
+  const parNom = (rs) => new Map(rs.map((r) => [r.nom, r]));
+  const xp = (plan) => plan.lignes.reduce((s, l) => s + l.quantite * l.ressource.xp, 0);
+  const fige = (l) => ({ lots: l.lots, quantite: l.quantite, cout: l.cout });
+  const initial = planAvecAchats(100000, base, {}, parNom(base));
+  const achetes = { A: fige(initial.lignes[0]) };
+
+  test('cocher une ligne ne change aucune quantité', () => {
+    const plan = planAvecAchats(100000, base, achetes, parNom(base));
+    assert.deepEqual(plan.lignes.map((l) => [l.ressource.nom, l.quantite]), initial.lignes.map((l) => [l.ressource.nom, l.quantite]));
+    assert.deepEqual(plan.lignes.map((l) => l.achetee), [true, false, false, false]);
+  });
+
+  test('une ressource achetée reste acquise, à son prix payé, même si elle devient hors de prix', () => {
+    const chers = [res('A', 900000), ...base.slice(1)];
+    const plan = planAvecAchats(100000, chers, achetes, parNom(chers));
+    const lignesA = plan.lignes.filter((l) => l.ressource.nom === 'A');
+    assert.equal(lignesA.length, 1);
+    assert.equal(lignesA[0].achetee, true);
+    assert.equal(lignesA[0].cout, achetes.A.cout);
+    assert.ok(plan.complet);
+    assert.ok(xp(plan) >= 100000 && xp(plan) < 102000);
+  });
+
+  test('tout acheté : plus rien à acheter', () => {
+    const tout = { A: { lots: 100, quantite: 1000, cout: 100000 } };
+    const plan = planAvecAchats(100000, base, tout, parNom(base));
+    assert.deepEqual(plan.lignes.map((l) => l.ressource.nom), ['A']);
+    assert.ok(plan.complet);
   });
 });

@@ -30,7 +30,12 @@
   margin-bottom: 8px;
   background: var(--panel);
 }
-.fam-guide-line.fam-line-ok { background: #f2fbee; border-color: var(--rentable); }
+.fam-guide-line.fam-line-ok { border-color: var(--rentable); }
+.fam-guide-line.fam-line-achetee { background: #dff3d8; border-color: var(--rentable); border-left-width: 6px; }
+.fam-guide-line-achat { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.85rem; }
+.fam-btn-annuler-achat { background: none; border: none; padding: 0; color: var(--text-dim); text-decoration: underline; cursor: pointer; font-size: 0.82rem; }
+.fam-achetees-count { color: var(--rentable); }
+.fam-badge-achete { background: var(--rentable); color: #fff; }
 
 .fam-guide-line-header {
   display: flex;
@@ -74,8 +79,10 @@
 .fam-step-locked { color: var(--text-dim); font-style: italic; }
 .fam-step { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
 .fam-step h4 { margin: 0 0 6px; }
-.fam-step-check { padding: 6px 0; }
+.fam-step-check { padding: 6px 8px; margin-bottom: 2px; }
 .panel .fam-step-check label { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; cursor: pointer; color: var(--text); }
+.fam-step-check-fait { background: #dff3d8; border-radius: 6px; }
+.fam-step-check-fait strong { text-decoration: line-through; }
 .fam-step-check input { flex: none; margin-top: 3px; }
 .fam-step-check-text { display: flex; flex-direction: column; gap: 2px; }
 .fam-step-check-text .hint { margin: 0; }

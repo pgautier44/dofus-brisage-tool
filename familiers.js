@@ -1,9 +1,9 @@
-import { planNourriture, operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
-  SALE_STALE_MS,
+  planAvecAchats, SALE_STALE_MS,
 } from './familiers-domain.mjs';
 import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs';
 
@@ -211,7 +211,7 @@ function renderVerdict(ligne) {
     const existant = state.data.familiersAchats.find((a) => a.familierNom === familier.nom && a.statut !== 'termine');
     const id = existant?.id ?? uid();
     if (!existant) {
-      upsertAchat(id, { familierNom: familier.nom, niveauAchat: op.de, niveauCible: op.a, nourritureAcheteeNoms: [], familierAchete: false, statut: 'prix' }, { id, createdAt: new Date().toISOString() });
+      upsertAchat(id, { familierNom: familier.nom, niveauAchat: op.de, niveauCible: op.a, nourritureAchetee: {}, familierAchete: false, statut: 'prix' }, { id, createdAt: new Date().toISOString() });
     }
     state.activeAchatId = id;
     saveUiState();
@@ -237,22 +237,51 @@ function xpDejaAcquis(achat, resByNom) {
   }, 0);
 }
 
+const figerLigne = (l) => ({ lots: l.lots, quantite: l.quantite, cout: l.cout });
+
+/** Les anciennes opérations n'enregistraient que le nom des ressources cochées, sans la
+ *  quantité : on la reprend du plan. Une ressource aussi déclarée via "J'en ai déjà
+ *  acheté..." est laissée de côté pour ne pas la compter deux fois. */
+function reprendreAnciennesCoches(achat, plan) {
+  const noms = achat.nourritureAcheteeNoms || [];
+  const lignes = plan.lignes.filter((l) => !l.achetee && noms.includes(l.ressource.nom) && !((achat.acquisPartiel || {})[l.ressource.nom] > 0));
+  if (!lignes.length) return achat;
+  const repris = lignes.map((l) => l.ressource.nom);
+  upsertById(state.data.familiersAchats, achat.id, {
+    nourritureAchetee: { ...(achat.nourritureAchetee || {}), ...Object.fromEntries(lignes.map((l) => [l.ressource.nom, figerLigne(l)])) },
+    nourritureAcheteeNoms: noms.filter((n) => !repris.includes(n)),
+  });
+  scheduleSave();
+  return state.data.familiersAchats.find((a) => a.id === achat.id);
+}
+
+function marquerAchetee(achat, ligne, achetee) {
+  const nom = ligne.ressource.nom;
+  const nourritureAchetee = { ...(achat.nourritureAchetee || {}) };
+  if (achetee) nourritureAchetee[nom] = figerLigne(ligne); else delete nourritureAchetee[nom];
+  upsertAchat(achat.id, { nourritureAchetee, nourritureAcheteeNoms: (achat.nourritureAcheteeNoms || []).filter((n) => n !== nom) });
+}
+
 function renderGuide(root, achat, familier) {
   const besoinTotal = xpNiveaux()[achat.niveauCible] - xpNiveaux()[achat.niveauAchat];
   const resByNomAvant = new Map(allRes().map((r) => [r.nom, r]));
   const acquis = xpDejaAcquis(achat, resByNomAvant);
   const besoin = Math.max(0, besoinTotal - acquis);
-  const plan = planNourriture(besoin, calcRes());
+  const calculerPlan = () => planAvecAchats(besoin, calcRes(), achat.nourritureAchetee || {}, resByNomAvant);
+  let plan = calculerPlan();
+  const achatRepris = reprendreAnciennesCoches(achat, plan);
+  if (achatRepris !== achat) { achat = achatRepris; plan = calculerPlan(); }
   const ops = operations(familier, calcRes(), xpNiveaux());
   const op = ops.find((o) => o.de === achat.niveauAchat && o.a === achat.niveauCible) || ops[0];
 
   const resByNom = new Map(allRes().map((r) => [r.nom, r]));
-  const lignesConfirmees = plan.lignes.filter((l) => resByNom.get(l.ressource.nom)?.confirmed).length;
+  const lignesConfirmees = plan.lignes.filter((l) => l.achetee || resByNom.get(l.ressource.nom)?.confirmed).length;
+  const nbAchetees = plan.lignes.filter((l) => l.achetee).length;
 
   const dejaAcheteEntries = Object.entries(achat.acquisPartiel || {}).filter(([, qte]) => qte > 0);
 
   root.innerHTML = `<div class="fam-guide-section">
-    <div class="fam-guide-progress">2. Confirmation des prix — ${lignesConfirmees} / ${plan.lignes.length} confirmés${!plan.complet ? ' <span class="badge no-data">plan incomplet</span>' : ''}</div>
+    <div class="fam-guide-progress">2. Confirmation des prix — ${lignesConfirmees} / ${plan.lignes.length} confirmés${nbAchetees ? ` · <span class="fam-achetees-count">✓ ${nbAchetees} acheté(s)</span>` : ''}${!plan.complet ? ' <span class="badge no-data">plan incomplet</span>' : ''}</div>
     ${acquis > 0 ? `<p class="hint">Déjà acquis : ${dejaAcheteEntries.map(([nom, qte]) => `${escapeHtml(nom)} × ${qte}`).join(', ')} (${Math.round(acquis)} XP sur ${besoinTotal} nécessaires) — le reste ci-dessous ne concerne plus que ce qu'il manque.</p>` : ''}
     <div id="fam-guide-lignes"></div>
     <div id="fam-guide-decouvrir"></div>
@@ -264,6 +293,21 @@ function renderGuide(root, achat, familier) {
     const r = resByNom.get(ligne.ressource.nom);
     const maxLot = op ? prixMaxLot(op.prixMaxParXp, r.xp, r.lot) : null;
     const dejaAchete = (achat.acquisPartiel || {})[r.nom] || 0;
+    if (ligne.achetee) {
+      const achetee = h(`<div class="fam-guide-line fam-line-achetee">
+        <div class="fam-guide-line-header">
+          <span class="fam-guide-line-name">${escapeHtml(r.nom)}</span>
+          <span class="badge fam-badge-achete">✓ Acheté</span>
+        </div>
+        <div class="fam-guide-line-achat">
+          <span>${ligne.quantite + dejaAchete} acheté(s), rien à faire</span>
+          <button type="button" class="fam-btn-annuler-achat">Annuler</button>
+        </div>
+      </div>`);
+      $('.fam-btn-annuler-achat', achetee).addEventListener('click', () => marquerAchetee(achat, ligne, false));
+      lignesRoot.appendChild(achetee);
+      return;
+    }
     const row = h(`<div class="fam-guide-line ${r.confirmed ? 'fam-line-ok' : ''}">
       <div class="fam-guide-line-header">
         <span class="fam-guide-line-name">${escapeHtml(r.nom)}</span>
@@ -350,17 +394,16 @@ function renderEtapes(root, achat, familier, plan, op, prixOk) {
 }
 
 function renderEtapesSteps(root, achat, familier, plan, op) {
-  const achatesSet = new Set(achat.nourritureAcheteeNoms || []);
   root.innerHTML = `
     <div class="fam-step">
       <h4>1. Acheter la nourriture</h4>
       ${plan.lignes.map((l) => {
         const dejaAchete = (achat.acquisPartiel || {})[l.ressource.nom] || 0;
-        return `<div class="fam-step-check"><label>
-          <input type="checkbox" data-nom="${escapeHtml(l.ressource.nom)}" ${achatesSet.has(l.ressource.nom) ? 'checked' : ''}>
+        return `<div class="fam-step-check ${l.achetee ? 'fam-step-check-fait' : ''}"><label>
+          <input type="checkbox" data-nom="${escapeHtml(l.ressource.nom)}" ${l.achetee ? 'checked' : ''}>
           <span class="fam-step-check-text">
-            <span><strong>${escapeHtml(l.ressource.nom)}</strong>${dejaAchete > 0 ? ` <span class="badge fam-badge-deja-pris">${dejaAchete} déjà pris</span>` : ''}</span>
-            <span class="hint">${dejaAchete > 0 ? 'Encore ' : ''}${l.quantite} à acheter : ${l.lots} lot(s) de ${l.ressource.lot} à ${formatKamas(l.ressource.prixLot)} = ${formatKamas(l.cout)}</span>
+            <span><strong>${escapeHtml(l.ressource.nom)}</strong>${dejaAchete > 0 && !l.achetee ? ` <span class="badge fam-badge-deja-pris">${dejaAchete} déjà pris</span>` : ''}</span>
+            <span class="hint">${l.achetee ? `✓ ${l.quantite + dejaAchete} acheté(s)` : `${dejaAchete > 0 ? 'Encore ' : ''}${l.quantite} à acheter : ${l.lots} lot(s) de ${l.ressource.lot} à ${formatKamas(l.ressource.prixLot)} = ${formatKamas(l.cout)}`}</span>
           </span></label></div>`;
       }).join('')}
     </div>
@@ -382,9 +425,7 @@ function renderEtapesSteps(root, achat, familier, plan, op) {
   `;
 
   $$('input[type="checkbox"][data-nom]', root).forEach((cb) => cb.addEventListener('change', () => {
-    const set = new Set(achat.nourritureAcheteeNoms || []);
-    if (cb.checked) set.add(cb.dataset.nom); else set.delete(cb.dataset.nom);
-    upsertAchat(achat.id, { nourritureAcheteeNoms: [...set] });
+    marquerAchetee(achat, plan.lignes.find((l) => l.ressource.nom === cb.dataset.nom), cb.checked);
   }));
   $('#fam-fam-achete', root).addEventListener('change', (e) => upsertAchat(achat.id, { familierAchete: e.target.checked }));
   $('#fam-nourri-fait', root).addEventListener('change', (e) => upsertAchat(achat.id, { nourriFait: e.target.checked }));
