@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { operations } from './familiers-calc.mjs';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, rechercheNiveaux } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -224,7 +224,6 @@ describe('comparerNiveaux', () => {
 
   test('le prix à battre est exactement le seuil où le niveau 80 devient meilleur', () => {
     const l80 = comparer(kokulte).find((l) => l.niveau === 80);
-    assert.equal(l80.impossible, false);
     assert.equal(comparer(avec(80, l80.aBattre)).find((l) => l.meilleur).niveau, 80);
     assert.equal(comparer(avec(80, l80.aBattre - 2)).find((l) => l.meilleur).niveau, 100);
   });
@@ -236,5 +235,73 @@ describe('comparerNiveaux', () => {
     const [l80, l100] = [80, 100].map((n) => lignes.find((l) => l.niveau === n));
     assert.equal(l80.nourriture, l100.nourriture);
     assert.ok(l80.aBattre >= 8099996);
+  });
+});
+
+describe('rechercheNiveaux', () => {
+  const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
+  const toutes = allEffectiveResources(catalogue.ressources, []);
+  const pretes = calcReadyResources(toutes);
+  const parNom = new Map(toutes.map((r) => [r.nom, r]));
+  const at = new Date().toISOString();
+
+  /** Répond comme le ferait un joueur devant l'HDV, avec un prix réel par niveau. */
+  const jouer = (hdv) => {
+    const annonces = [{ niveau: 0, prix: 1600000 }, { niveau: 100, prix: hdv[100] }];
+    const reponses = {};
+    let questions = 0;
+    for (;;) {
+      const lignes = comparerNiveaux({ annonces }, 0, pretes, catalogue.xpNiveaux, parNom);
+      const r = rechercheNiveaux(lignes, reponses);
+      if (!r.question) return { niveau: r.meilleur.niveau, questions };
+      questions += 1;
+      assert.ok(questions <= 9);
+      const { niveau, aBattre } = r.question;
+      if (hdv[niveau] == null) reponses[niveau] = { aucun: true, at };
+      else if (hdv[niveau] >= aBattre) annonces.push({ niveau, prix: hdv[niveau] });
+      else reponses[niveau] = { prixMax: aBattre - 1, at };
+    }
+  };
+  /** Référence : tous les prix connus d'avance. */
+  const complet = (hdv) => {
+    const annonces = [{ niveau: 0, prix: 1600000 }, ...Object.entries(hdv).filter(([, p]) => p != null).map(([n, prix]) => ({ niveau: Number(n), prix }))];
+    return comparerNiveaux({ annonces }, 0, pretes, catalogue.xpNiveaux, parNom).find((l) => l.meilleur).niveau;
+  };
+
+  test('trouve le même niveau que si tous les prix étaient saisis', () => {
+    let graine = 7;
+    const alea = () => { graine = (graine * 16807) % 2147483647; return graine / 2147483647; };
+    const trouves = new Set();
+    for (let i = 0; i < 60; i++) {
+      const hdv = {};
+      let prix = 8099996;
+      for (let n = 100; n >= 10; n -= 10) {
+        hdv[n] = n < 100 && alea() < 0.15 ? null : Math.round(prix);
+        prix *= 0.65 + 0.35 * alea();
+      }
+      const { niveau } = jouer(hdv);
+      assert.equal(niveau, complet(hdv));
+      trouves.add(niveau);
+    }
+    assert.ok(trouves.size >= 4);
+  });
+
+  test('un niveau 30 peut gagner', () => {
+    assert.equal(jouer({ 100: 8099996, 90: 5200000, 80: 4100000, 70: 3650000, 60: 3520000, 50: 3460000, 40: 3445000, 30: 3444000, 20: 2000000, 10: 1700000 }).niveau, 30);
+  });
+
+  test("s'arrête dès que les niveaux restants ne peuvent plus gagner", () => {
+    const annonces = [{ niveau: 0, prix: 1600000 }, { niveau: 80, prix: 3400000 }, { niveau: 100, prix: 8099996 }];
+    const lignes = comparerNiveaux({ annonces }, 0, pretes, catalogue.xpNiveaux, parNom);
+    const r = rechercheNiveaux(lignes, { 90: { prixMax: 5300000, at } });
+    assert.equal(r.question, null);
+    assert.equal(r.meilleur.niveau, 100);
+  });
+
+  test('un "Non" de plus de 3 jours est redemandé', () => {
+    const annonces = [{ niveau: 0, prix: 1600000 }, { niveau: 100, prix: 8099996 }];
+    const lignes = comparerNiveaux({ annonces }, 0, pretes, catalogue.xpNiveaux, parNom);
+    assert.equal(rechercheNiveaux(lignes, { 90: { prixMax: 5300000, at } }).question.niveau, 80);
+    assert.equal(rechercheNiveaux(lignes, { 90: { prixMax: 5300000, at: '2020-01-01T00:00:00Z' } }).question.niveau, 90);
   });
 });

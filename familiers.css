@@ -33,7 +33,7 @@
 .fam-guide-line.fam-line-ok { border-color: var(--rentable); }
 .fam-guide-line.fam-line-achetee { background: #dff3d8; border-color: var(--rentable); border-left-width: 6px; }
 .fam-guide-line-achat { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.85rem; }
-.fam-btn-annuler-achat { background: none; border: none; padding: 0; color: var(--text-dim); text-decoration: underline; cursor: pointer; font-size: 0.82rem; }
+.fam-btn-annuler-achat, .fam-lien { background: none; border: none; padding: 0; color: var(--text-dim); text-decoration: underline; cursor: pointer; font-size: 0.82rem; }
 .fam-achetees-count { color: var(--rentable); }
 .fam-badge-achete { background: var(--rentable); color: #fff; }
 
@@ -102,3 +102,8 @@
 .fam-niveau-nom { width: 58px; font-weight: 600; }
 .fam-niveau-ligne input { width: 110px; }
 .fam-niveau-resultat { flex: 1 1 150px; }
+.fam-niveau-ligne input[type="number"] { width: 64px; }
+.fam-question { background: var(--panel); border: 2px solid var(--rel-pas-rentable); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.fam-question-fin { border-color: var(--rentable); }
+.fam-question-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.fam-question-actions input { width: 130px; }

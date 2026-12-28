@@ -249,7 +249,7 @@ export function planAvecAchats(besoin, ressources, achetes, resByNom) {
   return { lignes, cout: lignes.reduce((s, l) => s + l.cout, 0), complet: reste.complet };
 }
 
-export const NIVEAUX_A_COMPARER = [80, 90, 100];
+export const NIVEAUX_A_COMPARER = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 
 /**
  * Compare les niveaux de revente possibles depuis le niveau `de`. Ce qui est déjà acheté pour
@@ -285,6 +285,31 @@ export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, a
   const meilleur = Math.max(...lignes.filter((l) => l.benefice != null).map((l) => l.benefice));
   return lignes.map((l) => {
     const aBattre = l.prix == null && l.complet && Number.isFinite(meilleur) ? Math.floor((meilleur + l.investi) / (1 - TAXE)) + 2 : null;
-    return { ...l, meilleur: l.benefice != null && l.benefice === meilleur, aBattre, impossible: aBattre != null && aBattre > l.venteMax + 1 };
+    return { ...l, meilleur: l.benefice != null && l.benefice === meilleur, aBattre };
   });
+}
+
+/**
+ * Recherche du meilleur niveau en descendant depuis 100, une question à la fois.
+ * reponses : niveau -> { prixMax, at } ("Non", le moins cher est sous ce prix) ou { aucun, at }.
+ * Un niveau inférieur ne se vend pas plus cher qu'un niveau supérieur : chaque prix connu ou
+ * refusé plafonne donc tous les niveaux du dessous, ce qui en écarte sans avoir à les demander.
+ */
+export function rechercheNiveaux(lignes, reponses = {}, now = Date.now()) {
+  let plafond = Infinity;
+  let question = null;
+  const connus = [];
+  const ecartes = [];
+  for (const l of [...lignes].sort((a, b) => b.niveau - a.niveau)) {
+    if (l.prix != null) {
+      plafond = Math.min(plafond, l.prix);
+      connus.push(l);
+      continue;
+    }
+    const reponse = isFresh(reponses[l.niveau]?.at, STALE_PRICE_MS, now) ? reponses[l.niveau] : null;
+    if (reponse?.prixMax != null) plafond = Math.min(plafond, reponse.prixMax);
+    if (!l.complet || reponse?.aucun || (l.aBattre != null && l.aBattre > plafond)) ecartes.push(l.niveau);
+    else if (!question) question = l;
+  }
+  return { connus, ecartes, question, meilleur: connus.find((l) => l.meilleur) || null };
 }
