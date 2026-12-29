@@ -115,3 +115,5 @@
 .fam-reserve-autre button { flex: none; }
 .fam-repas { margin: 6px 0 8px; padding-left: 22px; }
 .fam-repas li { margin-bottom: 4px; }
+.fam-en-vente { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #dff3d8; border: 2px solid var(--rentable); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.9rem; }
+.fam-en-vente button { flex: none; }

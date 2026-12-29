@@ -146,6 +146,17 @@ function filteredClassement() {
   return lignes;
 }
 
+const enVente = (nom) => state.data.familiersVentes.filter((v) => !v.vendu && v.familierNom === nom);
+
+function marquerVendu(id) {
+  const vente = state.data.familiersVentes.find((v) => v.id === id);
+  const prix = prompt(`${vente.familierNom} niveau ${vente.niveau} : à quel prix l'as-tu vendu ?`, String(vente.prixVentePrevu));
+  if (prix === null) return;
+  const { valeur, erreur } = parsePrix(prix);
+  if (erreur) { alert(erreur); return; }
+  upsertVente(id, { vendu: true, prixReel: valeur, dateVente: new Date().toISOString() });
+}
+
 function renderClassement() {
   const lignes = filteredClassement();
   $('#fam-classement-count').textContent = `${lignes.length} familier(s) classé(s)`;
@@ -163,7 +174,7 @@ function renderClassement() {
   } else {
     list.innerHTML = `<table><tbody>${lignes.map((l) => `
       <tr class="fam-row ${l.familier.nom === state.selectedFamilierNom ? 'active' : ''} ${l.incertain ? 'fam-row-incertain' : ''}" data-nom="${escapeHtml(l.familier.nom)}">
-        <td>${l.familier.favori ? '⭐ ' : ''}${escapeHtml(l.familier.nom)}${l.incertain ? ' <span class="badge no-data">incertain</span>' : ''}</td>
+        <td>${l.familier.favori ? '⭐ ' : ''}${escapeHtml(l.familier.nom)}${l.incertain ? ' <span class="badge no-data">incertain</span>' : ''}${enVente(l.familier.nom).length ? ' <span class="badge fam-badge-achete">en vente</span>' : ''}</td>
         <td style="text-align:right; color:${l.operation.benefice >= 0 ? 'var(--rentable)' : 'var(--pas-rentable)'}">${formatKamas(l.operation.benefice)}</td>
         <td style="text-align:right">${(l.operation.marge * 100).toFixed(0)}%</td>
       </tr>`).join('')}</tbody></table>`;
@@ -189,8 +200,12 @@ function renderVerdict(ligne) {
 
   const toutesOps = operations(sansAnnoncesInutiles(familier), calcRes(), xpNiveaux());
   const court = coupCourt(toutesOps, op);
+  const ventes = enVente(familier.nom);
+  const enCours = state.data.familiersAchats.find((a) => a.familierNom === familier.nom && a.statut !== 'termine');
 
   panel.innerHTML = `
+    ${ventes.map((v) => `<div class="fam-en-vente"><span>✓ <strong>${escapeHtml(v.familierNom)} niveau ${v.niveau} en vente</strong><br>prévu à ${formatKamas(v.prixVentePrevu)}, depuis le ${new Date(v.createdAt).toLocaleDateString('fr-FR')}</span>
+      <button type="button" class="primary-btn" data-vendu="${v.id}">Il est vendu</button></div>`).join('')}
     <div class="fam-verdict-title ${verdictClass}">${escapeHtml(familier.nom)} — ${verdictTexte}</div>
     <div class="fam-verdict-sub">
       Niveau ${op.de} → ${op.a}
@@ -203,15 +218,15 @@ function renderVerdict(ligne) {
        Récupéré après taxe (${TAXE * 100}%) : ${formatKamas(op.vente * (1 - TAXE))}</p>
     ${court ? `<div class="fam-coup-court"><strong>Coup court possible :</strong> niveau ${court.de} → ${court.a}, bénéfice ${formatKamas(court.benefice)}, marge ${(court.marge * 100).toFixed(1)}%</div>` : ''}
     <div id="fam-niveaux"></div>
-    <div class="form-actions"><button type="button" class="primary-btn" id="fam-lancer-btn">Lancer cette opération</button></div>
+    <div class="form-actions"><button type="button" class="primary-btn" id="fam-lancer-btn">${enCours ? "Reprendre l'opération en cours" : ventes.length ? 'Lancer une nouvelle opération' : 'Lancer cette opération'}</button></div>
     <div id="fam-guide-root"></div>
   `;
 
+  $$('[data-vendu]', panel).forEach((btn) => btn.addEventListener('click', () => marquerVendu(btn.dataset.vendu)));
   $('#fam-fav-toggle').addEventListener('click', () => updateFamilierMeta(familier.nom, { favori: !familier.favori }));
   $('#fam-lancer-btn').addEventListener('click', () => {
-    const existant = state.data.familiersAchats.find((a) => a.familierNom === familier.nom && a.statut !== 'termine');
-    const id = existant?.id ?? uid();
-    if (!existant) {
+    const id = enCours?.id ?? uid();
+    if (!enCours) {
       upsertAchat(id, { familierNom: familier.nom, niveauAchat: op.de, niveauCible: op.a, nourritureAchetee: {}, familierAchete: false, statut: 'prix' }, { id, createdAt: new Date().toISOString() });
     }
     state.activeAchatId = id;
@@ -554,7 +569,7 @@ function renderEtapesSteps(root, achat, familier, plan, op) {
     <div class="fam-step">
       <h4>4. Le vendre</h4>
       <p>Prix conseillé ${formatKamas(op.vente)} — plancher ${formatKamas(op.prixPlancher)} (en dessous, tu perds de l'argent).</p>
-      <button type="button" class="primary-btn" id="fam-enregistrer-vente">Enregistrer cette opération dans Ventes</button>
+      <button type="button" class="primary-btn" id="fam-enregistrer-vente">C'est fait, je l'ai mis en vente</button>
     </div>
   `;
 
@@ -706,20 +721,14 @@ function renderVentes() {
       <td>${formatKamas(v.investi)}</td>
       <td>${formatKamas(v.prixVentePrevu)}</td>
       <td>${new Date(v.createdAt).toLocaleDateString('fr-FR')} ${stale ? '<span class="fam-stale">revoir le prix (7j+)</span>' : ''}</td>
-      <td>${v.vendu ? 'Vendu' : 'En attente'}</td>
+      <td>${v.vendu ? 'Vendu' : 'En vente'}</td>
       <td>${gain != null ? formatKamas(gain) : '—'}</td>
-      <td>${v.vendu ? `<button type="button" class="cancel-btn fam-vente-suppr" data-id="${v.id}">Suppr.</button>` : `<button type="button" class="secondary-btn fam-vente-vendu" data-id="${v.id}" data-min="${v.investi}">Vendu</button>`}</td>
+      <td>${v.vendu ? '' : `<button type="button" class="secondary-btn fam-vente-vendu" data-id="${v.id}">Il est vendu</button> `}<button type="button" class="cancel-btn fam-vente-suppr" data-id="${v.id}">Suppr.</button></td>
     </tr>`;
   }).join('') || '<tr><td colspan="8" class="empty-state">Aucune vente enregistrée.</td></tr>';
 
-  $$('.fam-vente-vendu').forEach((btn) => btn.addEventListener('click', () => {
-    const prix = prompt('Prix de vente réel ?');
-    if (prix === null) return;
-    const { valeur, erreur } = parsePrix(prix);
-    if (erreur) { alert(erreur); return; }
-    upsertVente(btn.dataset.id, { vendu: true, prixReel: valeur, dateVente: new Date().toISOString() });
-  }));
-  $$('.fam-vente-suppr').forEach((btn) => btn.addEventListener('click', () => deleteVente(btn.dataset.id)));
+  $$('.fam-vente-vendu').forEach((btn) => btn.addEventListener('click', () => marquerVendu(btn.dataset.id)));
+  $$('.fam-vente-suppr').forEach((btn) => btn.addEventListener('click', () => { if (confirm('Supprimer cette vente ?')) deleteVente(btn.dataset.id); }));
 }
 
 $('#fam-add-vente-btn').addEventListener('click', () => {
