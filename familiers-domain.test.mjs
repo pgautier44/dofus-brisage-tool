@@ -282,6 +282,19 @@ describe('comparerNiveaux', () => {
     assert.equal(meilleur.niveau, 100);
   });
 
+  test('détaille le prix du familier et la valeur des ressources déjà achetées', () => {
+    const r = parNom.get('Lame tranchante');
+    const res = comparer({ 80: 5000000 }, { acquisPartiel: { 'Lame tranchante': 200 } });
+    assert.equal(res.prixFamilier, 500000);
+    assert.ok(Math.abs(res.coutRessources - (200 * r.prixLot) / r.lot) < 0.01);
+  });
+
+  test("un prix d'achat absurde laisse le familier dans le classement, pour pouvoir le corriger", () => {
+    const f = { nom: 'X', annonces: [{ niveau: 0, prix: 49000000 }, { niveau: 85, prix: 3650000 }] };
+    const [ligne] = classement([f], pretes, catalogue.xpNiveaux);
+    assert.ok(ligne.operation.benefice < -40000000);
+  });
+
   test('un prix mis à 0 (plus en vente) retire le niveau', () => {
     const [f] = effectiveFamiliers(
       [{ nom: 'X', annonces: [{ niveau: 0, prix: 500000 }, { niveau: 100, prix: 8500000 }] }],

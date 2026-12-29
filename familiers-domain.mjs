@@ -195,9 +195,11 @@ export function parseCollage(texte, familiersConnus) {
 // ---------- Classement ----------
 
 /** Retire les annonces au moins aussi chères qu'un niveau supérieur : personne n'achète un 83
- *  quand un 85 coûte le même prix ou moins, donc elles n'indiquent pas un prix de vente. */
+ *  quand un 85 coûte le même prix ou moins, donc elles n'indiquent pas un prix de vente. Le niveau le plus bas est toujours gardé :
+ *  il ne sert qu'à l'achat, et sans lui un prix mal tapé ferait disparaître le familier. */
 export function sansAnnoncesInutiles(familier) {
-  const annonces = familier.annonces.filter((a) => a.niveau == null
+  const plusBas = Math.min(...familier.annonces.filter((a) => a.niveau != null && a.prix > 0).map((a) => a.niveau));
+  const annonces = familier.annonces.filter((a) => a.niveau == null || a.niveau === plusBas
     || !familier.annonces.some((b) => b.niveau > a.niveau && b.prix > 0 && b.prix <= a.prix));
   return { ...familier, annonces };
 }
@@ -297,9 +299,10 @@ export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, a
     return { niveau, prix, nourriture, investi, benefice, rentable: benefice != null && benefice / investi >= MARGE_MIN, battuPar: concurrent?.niveau ?? null };
   });
   const meilleur = lignes.filter((l) => l.benefice != null).sort((a, b) => b.benefice - a.benefice)[0] || null;
-  const dejaDepense = prixFamilier + coutPartiel + nourriturePour(0).cout;
+  const coutRessources = coutPartiel + nourriturePour(0).cout;
+  const dejaDepense = prixFamilier + coutRessources;
   const prixArret = Math.floor((Math.max(0, meilleur?.benefice ?? 0) + dejaDepense) / (1 - TAXE)) + 1;
-  return { lignes, meilleur, prixArret, termine: lignes.some((l) => l.prix <= prixArret) };
+  return { lignes, meilleur, prixArret, prixFamilier, coutRessources, termine: lignes.some((l) => l.prix <= prixArret) };
 }
 
 /** Quantités achetées pour une opération, lignes cochées et achats partiels confondus. */
