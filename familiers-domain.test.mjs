@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { operations } from './familiers-calc.mjs';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -289,5 +289,19 @@ describe('comparerNiveaux', () => {
     );
     assert.deepEqual(operations(f, pretes, catalogue.xpNiveaux).map((o) => o.a), [85]);
     assert.deepEqual(comparerNiveaux(f, 0, pretes, catalogue.xpNiveaux, parNom).lignes.map((l) => l.niveau), [85]);
+  });
+});
+
+describe('nourritureReutilisable', () => {
+  test('additionne cases cochées et achats partiels, sans les opérations finies ou déjà nourries', () => {
+    const achetee = { P: { lots: 100, quantite: 1000, cout: 1 } };
+    const achats = [
+      { id: 'a', familierNom: 'Tatouf', acquisPartiel: { S: 300, P: 5, Z: 0 }, nourritureAchetee: achetee },
+      { id: 'b', familierNom: 'Bouftor', acquisPartiel: { S: 1 } },
+      { id: 'c', familierNom: 'C', statut: 'termine', nourritureAchetee: achetee },
+      { id: 'd', familierNom: 'D', nourriFait: true, nourritureAchetee: achetee },
+      { id: 'e', familierNom: 'E' },
+    ];
+    assert.deepEqual(nourritureReutilisable(achats, 'b'), [{ achatId: 'a', familierNom: 'Tatouf', ressources: { S: 300, P: 1005 } }]);
   });
 });

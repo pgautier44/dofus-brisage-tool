@@ -3,7 +3,7 @@ import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
-  planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, SALE_STALE_MS,
+  planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, SALE_STALE_MS,
 } from './familiers-domain.mjs';
 import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs';
 
@@ -327,6 +327,50 @@ function marquerAchetee(achat, ligne, achetee) {
   upsertAchat(achat.id, { nourritureAchetee, nourritureAcheteeNoms: (achat.nourritureAcheteeNoms || []).filter((n) => n !== nom) });
 }
 
+/** Ressources déjà en ta possession : saisies à la main ou reprises d'un autre familier. */
+function renderReserve(root, achat, entries, acquis, besoinTotal) {
+  const autres = nourritureReutilisable(state.data.familiersAchats, achat.id);
+  const manque = Math.max(0, besoinTotal - acquis);
+  root.innerHTML = `<div class="fam-reserve">
+    <strong>Ressources que j'ai déjà</strong>
+    ${entries.map(([nom, qte]) => `<div class="fam-reserve-ligne"><span>✓ ${escapeHtml(nom)} × ${qte}</span>
+      <button type="button" class="fam-lien" data-oter="${escapeHtml(nom)}" aria-label="Retirer ${escapeHtml(nom)}">✕</button></div>`).join('')}
+    ${entries.length ? `<p class="hint">${manque > 0 ? `${formatKamas(Math.round(acquis))} XP sur ${formatKamas(besoinTotal)} : la liste ci-dessous ne contient que ce qu'il manque.` : 'Tu as déjà assez pour atteindre le niveau visé : aucune nourriture à acheter.'}</p>` : ''}
+    ${autres.map((a) => `<div class="fam-reserve-autre">
+      <span>Acheté pour ${escapeHtml(a.familierNom)} : ${Object.entries(a.ressources).map(([nom, qte]) => `${escapeHtml(nom)} × ${qte}`).join(', ')}</span>
+      <button type="button" class="primary-btn" data-reprendre="${escapeHtml(a.achatId)}">Utiliser ici</button></div>`).join('')}
+    <div class="fam-saisie">
+      <input type="text" id="fam-reserve-nom" list="fam-liste-ressources" placeholder="Nom de la ressource" autocomplete="off" aria-label="Nom de la ressource">
+      <input type="number" id="fam-reserve-qte" min="1" placeholder="Qté" aria-label="Quantité">
+      <button type="button" class="secondary-btn" id="fam-reserve-ajouter">Ajouter</button>
+    </div>
+  </div>`;
+  if (!$('#fam-liste-ressources')) {
+    document.body.appendChild(h(`<datalist id="fam-liste-ressources">${state.catalogue.ressources.filter((r) => r.xp > 0).map((r) => `<option value="${escapeHtml(r.nom)}">`).join('')}</datalist>`));
+  }
+
+  const ajouter = () => {
+    const cherche = normalizeNom($('#fam-reserve-nom', root).value);
+    const r = state.catalogue.ressources.find((x) => x.xp > 0 && normalizeNom(x.nom) === cherche);
+    const qte = Number($('#fam-reserve-qte', root).value);
+    if (!r) { alert('Ressource inconnue : choisis-la dans la liste proposée.'); return; }
+    if (!Number.isInteger(qte) || qte <= 0) { alert('Quantité invalide'); return; }
+    upsertAchat(achat.id, { acquisPartiel: { ...(achat.acquisPartiel || {}), [r.nom]: qte } });
+  };
+  $('#fam-reserve-ajouter', root).addEventListener('click', ajouter);
+  $('#fam-reserve-qte', root).addEventListener('keydown', (e) => { if (e.key === 'Enter') ajouter(); });
+  $$('[data-oter]', root).forEach((btn) => btn.addEventListener('click', () => {
+    upsertAchat(achat.id, { acquisPartiel: Object.fromEntries(Object.entries(achat.acquisPartiel).filter(([nom]) => nom !== btn.dataset.oter)) });
+  }));
+  $$('[data-reprendre]', root).forEach((btn) => btn.addEventListener('click', () => {
+    const { achatId, ressources } = autres.find((a) => a.achatId === btn.dataset.reprendre);
+    const acquisPartiel = { ...(achat.acquisPartiel || {}) };
+    for (const [nom, qte] of Object.entries(ressources)) acquisPartiel[nom] = (acquisPartiel[nom] || 0) + qte;
+    upsertById(state.data.familiersAchats, achatId, { acquisPartiel: {}, nourritureAchetee: {} });
+    upsertAchat(achat.id, { acquisPartiel });
+  }));
+}
+
 function renderGuide(root, achat, familier) {
   const besoinTotal = xpNiveaux()[achat.niveauCible] - xpNiveaux()[achat.niveauAchat];
   const resByNomAvant = new Map(allRes().map((r) => [r.nom, r]));
@@ -347,11 +391,13 @@ function renderGuide(root, achat, familier) {
 
   root.innerHTML = `<div class="fam-guide-section">
     <div class="fam-guide-progress">2. Confirmation des prix — ${lignesConfirmees} / ${plan.lignes.length} confirmés${nbAchetees ? ` · <span class="fam-achetees-count">✓ ${nbAchetees} acheté(s)</span>` : ''}${!plan.complet ? ' <span class="badge no-data">plan incomplet</span>' : ''}</div>
-    ${acquis > 0 ? `<p class="hint">Déjà acquis : ${dejaAcheteEntries.map(([nom, qte]) => `${escapeHtml(nom)} × ${qte}`).join(', ')} (${Math.round(acquis)} XP sur ${besoinTotal} nécessaires) — le reste ci-dessous ne concerne plus que ce qu'il manque.</p>` : ''}
+    <div id="fam-reserve"></div>
     <div id="fam-guide-lignes"></div>
     <div id="fam-guide-decouvrir"></div>
     <div class="fam-guide-section" id="fam-guide-etapes"></div>
   </div>`;
+
+  renderReserve($('#fam-reserve', root), achat, dejaAcheteEntries, acquis, besoinTotal);
 
   const lignesRoot = $('#fam-guide-lignes', root);
   plan.lignes.forEach((ligne) => {

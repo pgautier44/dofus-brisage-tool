@@ -107,3 +107,9 @@
 .fam-saisie input { flex: 1; min-width: 0; font-size: 1rem; }
 .fam-bilan { background: var(--panel); border: 2px solid var(--rel-pas-rentable); border-radius: 8px; padding: 10px 12px; margin: 10px 0; font-size: 0.9rem; }
 .fam-bilan-ok { border-color: var(--rentable); }
+.fam-saisie input[type="number"] { flex: 0 0 90px; }
+.fam-reserve { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 6px; font-size: 0.9rem; }
+.fam-reserve .hint { margin: 0; }
+.fam-reserve-ligne { display: flex; justify-content: space-between; gap: 10px; background: #dff3d8; border-radius: 6px; padding: 5px 10px; }
+.fam-reserve-autre { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 2px solid var(--rel-pas-rentable); border-radius: 6px; padding: 8px 10px; }
+.fam-reserve-autre button { flex: none; }

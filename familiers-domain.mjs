@@ -301,3 +301,19 @@ export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, a
   const prixArret = Math.floor((Math.max(0, meilleur?.benefice ?? 0) + dejaDepense) / (1 - TAXE)) + 1;
   return { lignes, meilleur, prixArret, termine: lignes.some((l) => l.prix <= prixArret) };
 }
+
+/** Quantités achetées pour une opération, lignes cochées et achats partiels confondus. */
+export function totalAchete(achat) {
+  const total = {};
+  for (const [nom, qte] of Object.entries(achat.acquisPartiel || {})) if (qte > 0) total[nom] = qte;
+  for (const [nom, l] of Object.entries(achat.nourritureAchetee || {})) total[nom] = (total[nom] || 0) + l.quantite;
+  return total;
+}
+
+/** Nourriture achetée pour d'autres familiers mais pas encore donnée : [{ achatId, familierNom, ressources }]. */
+export function nourritureReutilisable(achats, achatId) {
+  return achats
+    .filter((a) => a.id !== achatId && a.statut !== 'termine' && !a.nourriFait)
+    .map((a) => ({ achatId: a.id, familierNom: a.familierNom, ressources: totalAchete(a) }))
+    .filter((a) => Object.keys(a.ressources).length);
+}
