@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { operations } from './familiers-calc.mjs';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -303,5 +303,36 @@ describe('nourritureReutilisable', () => {
       { id: 'e', familierNom: 'E' },
     ];
     assert.deepEqual(nourritureReutilisable(achats, 'b'), [{ achatId: 'a', familierNom: 'Tatouf', ressources: { S: 300, P: 1005 } }]);
+  });
+});
+
+describe('repas', () => {
+  const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
+  const X = catalogue.xpNiveaux;
+  const S = 'Fragment de pépite de Sakaï';
+  const P = 'Minuscule Potion de perte de Sérénité';
+  const parNom = new Map(allEffectiveResources(catalogue.ressources, [
+    { id: S, prixLot: 23000 }, { id: P, prixLot: 5300 },
+  ]).map((r) => [r.nom, r]));
+
+  test('atteint exactement chaque niveau, sans une unité de trop', () => {
+    for (let cible = 1; cible <= 83; cible++) {
+      const { lignes, manque } = repas(0, cible, { [S]: 300, [P]: 1000 }, parNom, X);
+      assert.equal(manque, 0);
+      assert.ok(lignes.at(-1).niveau >= cible);
+      const xp = lignes.reduce((t, l) => t + Math.floor(l.quantite * parNom.get(l.nom).xp + 1e-6), 0);
+      assert.ok(xp - X[cible] < parNom.get(lignes.at(-1).nom).xp, `niveau ${cible}`);
+    }
+  });
+
+  test("donne l'XP la moins chère d'abord et signale ce qui manque", () => {
+    const r = repas(0, 85, { [S]: 300, [P]: 1000 }, parNom, X);
+    assert.deepEqual(r.lignes.map((l) => [l.nom, l.quantite]), [[P, 1000], [S, 300]]);
+    assert.equal(r.manque, X[85] - 18230 - 22451);
+  });
+
+  test('le surplus redevient disponible pour un autre familier', () => {
+    const achats = [{ id: 'a', familierNom: 'A', nourriFait: true, statut: 'termine', acquisPartiel: { [S]: 300, [P]: 1000 }, nourritureDonnee: { [P]: 700 } }];
+    assert.deepEqual(nourritureReutilisable(achats, 'b')[0].ressources, { [S]: 300, [P]: 300 });
   });
 });

@@ -113,3 +113,5 @@
 .fam-reserve-ligne { display: flex; justify-content: space-between; gap: 10px; background: #dff3d8; border-radius: 6px; padding: 5px 10px; }
 .fam-reserve-autre { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 2px solid var(--rel-pas-rentable); border-radius: 6px; padding: 8px 10px; }
 .fam-reserve-autre button { flex: none; }
+.fam-repas { margin: 6px 0 8px; padding-left: 22px; }
+.fam-repas li { margin-bottom: 4px; }

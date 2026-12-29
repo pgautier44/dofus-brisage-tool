@@ -310,10 +310,40 @@ export function totalAchete(achat) {
   return total;
 }
 
-/** Nourriture achetée pour d'autres familiers mais pas encore donnée : [{ achatId, familierNom, ressources }]. */
+/** Nourriture encore disponible chez d'autres familiers : achetée mais pas donnée, ou en trop une
+ *  fois le nourrissage terminé (nourritureDonnee). Sans ce détail, on suppose que tout a été donné. */
 export function nourritureReutilisable(achats, achatId) {
   return achats
-    .filter((a) => a.id !== achatId && a.statut !== 'termine' && !a.nourriFait)
-    .map((a) => ({ achatId: a.id, familierNom: a.familierNom, ressources: totalAchete(a) }))
+    .filter((a) => a.id !== achatId && (a.nourritureDonnee || (a.statut !== 'termine' && !a.nourriFait)))
+    .map((a) => ({
+      achatId: a.id,
+      familierNom: a.familierNom,
+      ressources: Object.fromEntries(Object.entries(totalAchete(a))
+        .map(([nom, qte]) => [nom, qte - (a.nourritureDonnee?.[nom] || 0)])
+        .filter(([, qte]) => qte > 0)),
+    }))
     .filter((a) => Object.keys(a.ressources).length);
+}
+
+/**
+ * Quoi donner, dans l'ordre, pour aller de `de` à `cible` sans gaspiller : l'XP la moins chère
+ * d'abord, et juste la quantité utile de la dernière ressource.
+ */
+export function repas(de, cible, disponibles, resByNom, xpNiveaux) {
+  const prixXp = (r) => (r.prixLot > 0 && r.lot > 0 ? coutXp(r) : Infinity);
+  const choix = Object.entries(disponibles)
+    .map(([nom, quantite]) => ({ r: resByNom.get(nom), quantite }))
+    .filter(({ r, quantite }) => r?.xp > 0 && quantite > 0)
+    .sort((a, b) => (prixXp(a.r) === prixXp(b.r) ? 0 : prixXp(a.r) - prixXp(b.r)));
+  let xp = xpNiveaux[de];
+  const lignes = [];
+  for (const { r, quantite } of choix) {
+    if (xp >= xpNiveaux[cible]) break;
+    const donner = Math.min(quantite, Math.ceil((xpNiveaux[cible] - xp) / r.xp - 1e-9));
+    xp += Math.floor(donner * r.xp + 1e-6); // XP arrondie à l'inférieur par repas
+    let niveau = de;
+    while (niveau < 100 && xpNiveaux[niveau + 1] <= xp) niveau += 1;
+    lignes.push({ nom: r.nom, quantite: donner, niveau });
+  }
+  return { lignes, manque: Math.max(0, xpNiveaux[cible] - xp) };
 }

@@ -3,7 +3,7 @@ import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
-  planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, SALE_STALE_MS,
+  planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, SALE_STALE_MS,
 } from './familiers-domain.mjs';
 import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs';
 
@@ -366,7 +366,8 @@ function renderReserve(root, achat, entries, acquis, besoinTotal) {
     const { achatId, ressources } = autres.find((a) => a.achatId === btn.dataset.reprendre);
     const acquisPartiel = { ...(achat.acquisPartiel || {}) };
     for (const [nom, qte] of Object.entries(ressources)) acquisPartiel[nom] = (acquisPartiel[nom] || 0) + qte;
-    upsertById(state.data.familiersAchats, achatId, { acquisPartiel: {}, nourritureAchetee: {} });
+    const source = state.data.familiersAchats.find((a) => a.id === achatId);
+    upsertById(state.data.familiersAchats, achatId, source.nourritureDonnee ? { nourritureDonnee: totalAchete(source) } : { acquisPartiel: {}, nourritureAchetee: {} });
     upsertAchat(achat.id, { acquisPartiel });
   }));
 }
@@ -505,6 +506,11 @@ function renderEtapes(root, achat, familier, plan, op, prixOk) {
 }
 
 function renderEtapesSteps(root, achat, familier, plan, op) {
+  const disponibles = totalAchete(achat);
+  plan.lignes.filter((l) => !l.achetee).forEach((l) => { disponibles[l.ressource.nom] = (disponibles[l.ressource.nom] || 0) + l.quantite; });
+  const aDonner = repas(achat.niveauAchat, achat.niveauCible, disponibles, new Map(allRes().map((r) => [r.nom, r])), xpNiveaux());
+  const donnee = Object.fromEntries(aDonner.lignes.map((l) => [l.nom, l.quantite]));
+  const surplus = Object.entries(disponibles).map(([nom, qte]) => [nom, qte - (donnee[nom] || 0)]).filter(([, qte]) => qte > 0);
   root.innerHTML = `
     <div class="fam-step">
       <h4>1. Acheter la nourriture</h4>
@@ -526,7 +532,9 @@ function renderEtapesSteps(root, achat, familier, plan, op) {
     </div>
     <div class="fam-step">
       <h4>3. Le nourrir jusqu'au niveau ${achat.niveauCible}</h4>
-      <p class="hint">Donne toute la quantité d'une ressource en une fois ; vérifie le niveau annoncé par le jeu avant de valider.</p>
+      ${achat.nourriFait ? '' : `<p class="hint">Donne exactement ces quantités, dans cet ordre, chacune en une seule fois. Vérifie le niveau annoncé par le jeu avant de valider.</p>
+      <ol class="fam-repas">${aDonner.lignes.map((l) => `<li><strong>${l.quantite} × ${escapeHtml(l.nom)}</strong> → niveau ${l.niveau}</li>`).join('')}</ol>
+      ${surplus.length ? `<p class="hint">À garder pour un autre familier : ${surplus.map(([nom, qte]) => `${escapeHtml(nom)} × ${qte}`).join(', ')}.</p>` : ''}`}
       <label class="checkbox-field"><input type="checkbox" id="fam-nourri-fait" ${achat.nourriFait ? 'checked' : ''}> Nourrissage terminé</label>
     </div>
     <div class="fam-step">
@@ -540,13 +548,13 @@ function renderEtapesSteps(root, achat, familier, plan, op) {
     marquerAchetee(achat, plan.lignes.find((l) => l.ressource.nom === cb.dataset.nom), cb.checked);
   }));
   $('#fam-fam-achete', root).addEventListener('change', (e) => upsertAchat(achat.id, { familierAchete: e.target.checked }));
-  $('#fam-nourri-fait', root).addEventListener('change', (e) => upsertAchat(achat.id, { nourriFait: e.target.checked }));
+  $('#fam-nourri-fait', root).addEventListener('change', (e) => upsertAchat(achat.id, { nourriFait: e.target.checked, nourritureDonnee: e.target.checked ? donnee : null }));
   $('#fam-enregistrer-vente', root).addEventListener('click', () => {
     upsertById(state.data.familiersVentes, uid(), {
       familierNom: familier.nom, niveau: achat.niveauCible, investi: op.investi,
       prixVentePrevu: op.vente, datePrevue: new Date().toISOString(), vendu: false,
     }, { createdAt: new Date().toISOString() });
-    upsertById(state.data.familiersAchats, achat.id, { statut: 'termine' });
+    upsertById(state.data.familiersAchats, achat.id, { statut: 'termine', nourritureDonnee: achat.nourritureDonnee || donnee });
     scheduleSave();
     state.activeAchatId = null;
     saveUiState();
