@@ -270,8 +270,9 @@ export function parseAnnonce(texte) {
 }
 
 /**
- * Compare les niveaux de revente en vente à l'HDV, depuis le niveau `de`. Ce qui est déjà acheté
- * pour l'opération en cours compte à tous les niveaux : c'est dépensé quoi qu'il arrive.
+ * Compare les niveaux de revente en vente à l'HDV, depuis le niveau `de`. Les ressources
+ * déjà achetées servent d'abord, et seules celles réellement données sont comptées : le surplus
+ * reste utilisable pour un autre familier.
  * prixArret : sous ce prix, même avec une nourriture gratuite, aucune annonce ne peut faire mieux.
  */
 export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, achat = {}) {
@@ -279,19 +280,16 @@ export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, a
   const auDepart = annonces.filter((a) => a.niveau === de).map((a) => a.prix);
   if (!auDepart.length) return { lignes: [], meilleur: null, prixArret: null, termine: false };
   const prixFamilier = Math.min(...auDepart);
-  let xpPartielle = 0;
-  let coutPartiel = 0;
-  for (const [nom, qte] of Object.entries(achat.acquisPartiel || {})) {
+  const disponibles = totalAchete(achat);
+  const valeur = ({ nom, quantite }) => {
     const r = resByNom.get(nom);
-    if (!r) continue;
-    xpPartielle += qte * r.xp;
-    if (r.prixLot > 0 && r.lot > 0) coutPartiel += (qte * r.prixLot) / r.lot;
-  }
-  const nourriturePour = (besoin) => planAvecAchats(Math.max(0, besoin), ressources, achat.nourritureAchetee || {}, resByNom);
+    return r.prixLot > 0 && r.lot > 0 ? (quantite * r.prixLot) / r.lot : 0;
+  };
   const niveaux = [...new Set(annonces.map((a) => a.niveau))].filter((n) => n > de).sort((a, b) => b - a);
   const lignes = niveaux.map((niveau) => {
-    const plan = nourriturePour(xpNiveaux[niveau] - xpNiveaux[de] - xpPartielle);
-    const nourriture = plan.cout + coutPartiel;
+    const { lignes: donnees, manque } = repas(de, niveau, disponibles, resByNom, xpNiveaux);
+    const plan = planNourriture(manque, ressources);
+    const nourriture = plan.cout + donnees.reduce((t, l) => t + valeur(l), 0);
     const prix = Math.min(...annonces.filter((a) => a.niveau === niveau).map((a) => a.prix));
     const concurrent = annonces.filter((a) => a.niveau > niveau && a.prix <= prix).sort((a, b) => a.prix - b.prix)[0] || null;
     const investi = prixFamilier + nourriture;
@@ -299,10 +297,8 @@ export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, a
     return { niveau, prix, nourriture, investi, benefice, rentable: benefice != null && benefice / investi >= MARGE_MIN, battuPar: concurrent?.niveau ?? null };
   });
   const meilleur = lignes.filter((l) => l.benefice != null).sort((a, b) => b.benefice - a.benefice)[0] || null;
-  const coutRessources = coutPartiel + nourriturePour(0).cout;
-  const dejaDepense = prixFamilier + coutRessources;
-  const prixArret = Math.floor((Math.max(0, meilleur?.benefice ?? 0) + dejaDepense) / (1 - TAXE)) + 1;
-  return { lignes, meilleur, prixArret, prixFamilier, coutRessources, termine: lignes.some((l) => l.prix <= prixArret) };
+  const prixArret = Math.floor((Math.max(0, meilleur?.benefice ?? 0) + prixFamilier) / (1 - TAXE)) + 1;
+  return { lignes, meilleur, prixArret, prixFamilier, termine: lignes.some((l) => l.prix <= prixArret) };
 }
 
 /** Quantités achetées pour une opération, lignes cochées et achats partiels confondus. */

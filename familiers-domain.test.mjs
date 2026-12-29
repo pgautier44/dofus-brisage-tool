@@ -273,20 +273,15 @@ describe('comparerNiveaux', () => {
     assert.ok(arrets > 20);
   });
 
-  test("toute la nourriture déjà achetée : s'arrêter avant ne fait rien économiser", () => {
-    const f = { 100: 8500000, 80: 5000000 };
-    const plan = operations(familier(f), pretes, catalogue.xpNiveaux).find((o) => o.a === 100).plan;
-    const nourritureAchetee = Object.fromEntries(plan.lignes.map((l) => [l.ressource.nom, { lots: l.lots, quantite: l.quantite, cout: l.cout }]));
-    const { lignes, meilleur } = comparer(f, { nourritureAchetee });
-    assert.equal(lignes[0].nourriture, lignes[1].nourriture);
-    assert.equal(meilleur.niveau, 100);
-  });
-
-  test('détaille le prix du familier et la valeur des ressources déjà achetées', () => {
-    const r = parNom.get('Lame tranchante');
-    const res = comparer({ 80: 5000000 }, { acquisPartiel: { 'Lame tranchante': 200 } });
-    assert.equal(res.prixFamilier, 500000);
-    assert.ok(Math.abs(res.coutRessources - (200 * r.prixLot) / r.lot) < 0.01);
+  test('ne compte que les ressources déjà achetées réellement données', () => {
+    const cher = 'Lame tranchante';
+    const P = 'Minuscule Potion de perte de Sérénité';
+    const rs = allEffectiveResources(catalogue.ressources, [{ id: cher, prixLot: 5000000 }, { id: P, prixLot: 5300 }]);
+    const { lignes } = comparerNiveaux(familier({ 85: 3650000, 71: 2800000 }), 0, calcReadyResources(rs), catalogue.xpNiveaux,
+      new Map(rs.map((r) => [r.nom, r])), { acquisPartiel: { [cher]: 92, [P]: 1000 } });
+    const l71 = lignes.find((l) => l.niveau === 71);
+    assert.equal(l71.nourriture, 716 * 530);
+    assert.ok(l71.rentable);
   });
 
   test("un prix d'achat absurde laisse le familier dans le classement, pour pouvoir le corriger", () => {

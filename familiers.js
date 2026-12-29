@@ -234,7 +234,7 @@ function renderNiveaux(root, familier, op) {
   const achat = state.data.familiersAchats.find((a) => a.id === state.activeAchatId && a.familierNom === familier.nom);
   const de = achat ? achat.niveauAchat : op.de;
   const cible = achat ? achat.niveauCible : op.a;
-  const { lignes, meilleur, prixArret, termine, prixFamilier, coutRessources } = comparerNiveaux(familier, de, calcRes(), xpNiveaux(), new Map(allRes().map((r) => [r.nom, r])), achat);
+  const { lignes, meilleur, prixArret, termine, prixFamilier } = comparerNiveaux(familier, de, calcRes(), xpNiveaux(), new Map(allRes().map((r) => [r.nom, r])), achat);
   if (!lignes.length) return;
 
   const enregistrerPrix = (niveau, prix) => {
@@ -259,12 +259,12 @@ function renderNiveaux(root, familier, op) {
     <div class="fam-bilan ${meilleur?.rentable ? 'fam-bilan-ok' : ''}">
       <strong>${verdict}</strong>
       <div>${termine ? '✓ Tu peux arrêter : les niveaux en dessous ne feront pas mieux.' : `Continue jusqu'à une annonce à ${formatKamas(prixArret)} ou moins.`}</div>
-      <div class="hint">Coûts comptés : familier niveau ${de} à ${formatKamas(prixFamilier)}${coutRessources > 0 ? ` + ressources déjà achetées ${formatKamas(Math.round(coutRessources))}` : ''} + nourriture restante</div>
+      <div class="hint">Familier niveau ${de} compté à ${formatKamas(prixFamilier)}.</div>
     </div>
     ${lignes.map((l) => `<div class="fam-niveau-ligne ${l.niveau === cible ? 'fam-niveau-cible' : ''}">
       <span class="fam-niveau-nom">Niv. ${l.niveau}</span>
       <span class="fam-niveau-prix">${formatKamas(l.prix)}</span>
-      <span class="fam-niveau-resultat">${l.battuPar != null ? `ignoré : le ${l.battuPar} est moins cher` : l.benefice == null ? 'pas assez de ressources connues' : `<strong>${formatKamas(l.benefice)}</strong> de bénéfice`}${l === meilleur && l.benefice > 0 ? ' <span class="badge fam-badge-achete">le meilleur</span>' : ''}</span>
+      <span class="fam-niveau-resultat">${l.battuPar != null ? `ignoré : le ${l.battuPar} est moins cher` : l.benefice == null ? 'pas assez de ressources connues' : `<strong>${formatKamas(l.benefice)}</strong> de bénéfice <span class="hint">(nourriture ${formatKamas(Math.round(l.nourriture))})</span>`}${l === meilleur && l.benefice > 0 ? ' <span class="badge fam-badge-achete">le meilleur</span>' : ''}</span>
       ${l.niveau === cible ? '<span class="hint">visé</span>' : achat && l.benefice != null ? `<button type="button" class="secondary-btn" data-viser="${l.niveau}">Viser</button>` : ''}
       <button type="button" class="fam-lien" data-retirer="${l.niveau}" title="Plus en vente" aria-label="Retirer le niveau ${l.niveau}">✕</button>
     </div>`).join('')}
@@ -333,7 +333,7 @@ function renderReserve(root, achat, entries, acquis, besoinTotal) {
   const resByNom = new Map(allRes().map((r) => [r.nom, r]));
   const valeur = (nom, qte) => {
     const r = resByNom.get(nom);
-    return r?.prixLot > 0 ? ` = ${formatKamas(Math.round((qte * r.prixLot) / r.lot))} <span class="hint">(${formatKamas(r.prixLot)} le lot de ${r.lot})</span>` : '';
+    return r?.prixLot > 0 ? ` = ${formatKamas(Math.round((qte * r.prixLot) / r.lot))} <button type="button" class="fam-lien" data-prix="${escapeHtml(nom)}" title="Corriger ce prix">${formatKamas(r.prixLot)} le lot de ${r.lot} ✎</button>` : '';
   };
   const autres = nourritureReutilisable(state.data.familiersAchats, achat.id);
   const manque = Math.max(0, besoinTotal - acquis);
@@ -365,6 +365,14 @@ function renderReserve(root, achat, entries, acquis, besoinTotal) {
   };
   $('#fam-reserve-ajouter', root).addEventListener('click', ajouter);
   $('#fam-reserve-qte', root).addEventListener('keydown', (e) => { if (e.key === 'Enter') ajouter(); });
+  $$('[data-prix]', root).forEach((btn) => btn.addEventListener('click', () => {
+    const r = resByNom.get(btn.dataset.prix);
+    const saisie = prompt(`Prix du lot de ${r.lot} "${r.nom}" ?`, String(r.prixLot));
+    if (saisie === null) return;
+    const { valeur: prixLot, erreur } = parsePrix(saisie);
+    if (erreur) { alert(erreur); return; }
+    updateRes(r.nom, { prixLot, confirmedAt: new Date().toISOString() });
+  }));
   $$('[data-oter]', root).forEach((btn) => btn.addEventListener('click', () => {
     upsertAchat(achat.id, { acquisPartiel: Object.fromEntries(Object.entries(achat.acquisPartiel).filter(([nom]) => nom !== btn.dataset.oter)) });
   }));
