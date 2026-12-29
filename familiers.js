@@ -520,7 +520,8 @@ function renderEtapesSteps(root, achat, familier, plan, op) {
     </div>
     <div class="fam-step">
       <h4>2. Acheter le familier (après la nourriture)</h4>
-      <p>Niveau ${achat.niveauAchat}, prix maximum ${formatKamas(op.prixMaxFamilier)}.</p>
+      <p>Prends le niveau ${achat.niveauAchat} <strong>le moins cher</strong> (${formatKamas(op.prixFamilier)} d'après tes prix).</p>
+      <p class="hint">Si le prix a monté : au-dessus de ${formatKamas(op.prixMaxFamilier)}, n'achète pas, ce ne serait plus assez rentable.</p>
       <label class="checkbox-field"><input type="checkbox" id="fam-fam-achete" ${achat.familierAchete ? 'checked' : ''}> Familier acheté</label>
     </div>
     <div class="fam-step">
