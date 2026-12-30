@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20261230c';
+import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20261230d';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
@@ -352,4 +352,54 @@ export function repas(de, cible, disponibles, resByNom, xpNiveaux) {
     lignes.push({ nom: r.nom, quantite: donner, niveau });
   }
   return { lignes, manque: Math.max(0, xpNiveaux[cible] - xp) };
+}
+
+export const PRIX_CONFIRMES_MIN = 4;   // assez de vrais prix pour ne pas tout miser sur une ressource
+export const ECART_NEGLIGEABLE = 0.10; // part du bénéfice en dessous de laquelle chercher encore ne vaut pas le coup
+
+/** Parmi les ressources confirmées, celles qui donnent le plan le moins cher : écarter les plus chères
+ *  laisse acheter un peu plus des autres. On en garde au moins 3 pour ne pas vider un seul stock. */
+function meilleuresConfirmees(besoin, confirmes) {
+  const triees = [...confirmes].sort((a, b) => coutXp(a) - coutXp(b));
+  let choix = triees;
+  let cout = Infinity;
+  for (let k = Math.min(3, triees.length); k <= triees.length; k++) {
+    const plan = planNourriture(besoin, triees.slice(0, k));
+    if (plan.complet && plan.cout < cout) { cout = plan.cout; choix = triees.slice(0, k); }
+  }
+  return choix;
+}
+
+/**
+ * Les prix du catalogue non vérifiés sont souvent trop optimistes : chaque vrai prix saisi ferait
+ * remplacer la ressource par une autre estimation, sans fin. Dès que les prix confirmés suffisent,
+ * on s'y tient. `chercher` : true = toujours chercher moins cher, false = s'arrêter, sinon automatique.
+ * gainMax : ce que ferait gagner, au mieux, la vérification d'autres prix.
+ */
+export function choisirPlan({ besoin, ressources, achetes, resByNom, benefice, chercher }) {
+  const ideal = planAvecAchats(besoin, ressources, achetes, resByNom);
+  const confirmes = ressources.filter((r) => r.confirmed && r.prixLot > 0 && !r.indisponible);
+  const retenues = meilleuresConfirmees(besoin, confirmes);
+  const sur = planAvecAchats(besoin, retenues, achetes, resByNom);
+  const gainMax = Math.max(0, sur.cout - ideal.cout);
+  const possible = sur.complet && confirmes.length > 0;
+  const automatique = confirmes.length >= PRIX_CONFIRMES_MIN && gainMax <= ECART_NEGLIGEABLE * Math.max(0, benefice);
+  const arrete = possible && (chercher === false || (chercher !== true && automatique));
+  return { plan: arrete ? sur : ideal, arrete, possible, gainMax, coutConfirme: sur.cout, retenues };
+}
+
+/** Où en est la nourriture : XP possédée, XP dont le prix est confirmé, et ce qu'il reste à payer. */
+export function avancement(besoinTotal, acquis, lignes, resByNom) {
+  const xp = (l) => l.quantite * l.ressource.xp;
+  const somme = (liste, f) => liste.reduce((t, l) => t + f(l), 0);
+  const aAcheter = lignes.filter((l) => !l.achetee);
+  const confirmees = aAcheter.filter((l) => resByNom.get(l.ressource.nom)?.confirmed);
+  const possede = Math.min(besoinTotal, Math.round(acquis + somme(lignes.filter((l) => l.achetee), xp)));
+  return {
+    possede,
+    confirme: Math.min(besoinTotal - possede, Math.round(somme(confirmees, xp))),
+    manque: besoinTotal - possede,
+    resteAPayer: somme(aAcheter, (l) => l.cout),
+    prixAVerifier: aAcheter.length - confirmees.length,
+  };
 }

@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230c';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230d';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
-  planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20261230c';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230c';
+  choisirPlan, avancement, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
+} from './familiers-domain.mjs?v=20261230d';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230d';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -437,17 +437,35 @@ function renderReserve(root, achat, entries, acquis, besoinTotal) {
   }));
 }
 
+/** Rentabilité avec les seuls prix confirmés, pour ne pas annoncer un bénéfice basé sur des estimations. */
+function opAuxPrixConfirmes(op, familier, achat, resByNom, ressources) {
+  const { lignes } = comparerNiveaux(familier, achat.niveauAchat, ressources, xpNiveaux(), resByNom, achat);
+  const ligne = lignes.find((l) => l.niveau === achat.niveauCible && l.benefice != null);
+  if (!op || !ligne) return op;
+  const net = op.vente * (1 - TAXE);
+  const benefice = net - ligne.investi;
+  return {
+    ...op, investi: ligne.investi, benefice, marge: benefice / ligne.investi, rentable: benefice / ligne.investi >= MARGE_MIN,
+    prixPlancher: Math.ceil(ligne.investi / (1 - TAXE)), prixMaxFamilier: Math.floor(net / (1 + MARGE_MIN) - ligne.nourriture),
+  };
+}
+
 function renderGuide(root, achat, familier) {
   const besoinTotal = xpNiveaux()[achat.niveauCible] - xpNiveaux()[achat.niveauAchat];
   const resByNomAvant = new Map(allRes().map((r) => [r.nom, r]));
   const acquis = xpDejaAcquis(achat, resByNomAvant);
   const besoin = Math.max(0, besoinTotal - acquis);
-  const calculerPlan = () => planAvecAchats(besoin, calcRes(), achat.nourritureAchetee || {}, resByNomAvant);
-  let plan = calculerPlan();
-  const achatRepris = reprendreAnciennesCoches(achat, plan);
-  if (achatRepris !== achat) { achat = achatRepris; plan = calculerPlan(); }
   const ops = operations(familier, calcRes(), xpNiveaux());
-  const op = ops.find((o) => o.de === achat.niveauAchat && o.a === achat.niveauCible) || ops[0];
+  const opEstimee = ops.find((o) => o.de === achat.niveauAchat && o.a === achat.niveauCible) || ops[0];
+  const calculerPlan = () => choisirPlan({
+    besoin, ressources: calcRes(), achetes: achat.nourritureAchetee || {}, resByNom: resByNomAvant,
+    benefice: opEstimee?.benefice ?? 0, chercher: achat.chercherMoinsCher,
+  });
+  let choix = calculerPlan();
+  const achatRepris = reprendreAnciennesCoches(achat, choix.plan);
+  if (achatRepris !== achat) { achat = achatRepris; choix = calculerPlan(); }
+  const plan = choix.plan;
+  const op = choix.arrete ? opAuxPrixConfirmes(opEstimee, familier, achat, resByNomAvant, choix.retenues) : opEstimee;
 
   const resByNom = new Map(allRes().map((r) => [r.nom, r]));
   const lignesConfirmees = plan.lignes.filter((l) => l.achetee || resByNom.get(l.ressource.nom)?.confirmed).length;
@@ -455,14 +473,29 @@ function renderGuide(root, achat, familier) {
 
   const dejaAcheteEntries = Object.entries(achat.acquisPartiel || {}).filter(([, qte]) => qte > 0);
 
+  const etat = avancement(besoinTotal, acquis, plan.lignes, resByNom);
+  const pct = (xp) => (besoinTotal > 0 ? (xp / besoinTotal) * 100 : 100).toFixed(1);
+
   root.innerHTML = `<div class="fam-guide-section">
+    <div class="fam-avancement">
+      <strong>Nourriture jusqu'au niveau ${achat.niveauCible} : ${etat.manque > 0 ? `tu as ${Math.floor(pct(etat.possede))} %` : 'tu as tout ✓'}</strong>
+      <div class="fam-barre"><span class="fam-barre-possede" style="width:${pct(etat.possede)}%"></span><span class="fam-barre-confirme" style="width:${pct(etat.confirme)}%"></span></div>
+      <div class="hint">${formatKamas(etat.possede)} XP sur ${formatKamas(besoinTotal)}</div>
+      ${etat.manque > 0 ? `<div>Il manque <strong>${formatKamas(etat.manque)} XP</strong>, soit environ <strong>${formatKamas(etat.resteAPayer)} kamas</strong> à acheter.</div>
+      <div>${etat.prixAVerifier > 0 ? `Encore <strong>${etat.prixAVerifier} prix</strong> à vérifier dans la liste.` : '✓ Tous les prix sont vérifiés, tu peux acheter.'}</div>` : ''}
+    </div>
     <div class="fam-guide-progress">2. Confirmation des prix — ${lignesConfirmees} / ${plan.lignes.length} confirmés${nbAchetees ? ` · <span class="fam-achetees-count">✓ ${nbAchetees} acheté(s)</span>` : ''}${!plan.complet ? ' <span class="badge no-data">plan incomplet</span>' : ''}</div>
     <div id="fam-reserve"></div>
+    ${choix.arrete && besoin > 0 ? `<div class="fam-choix fam-choix-ok"><span>✓ <strong>Liste la moins chère</strong> avec les prix que tu as vérifiés.${choix.gainMax > 0 ? ` En vérifier d'autres ferait gagner au mieux ${formatKamas(Math.round(choix.gainMax))}.` : ''}</span>
+      ${choix.gainMax > 0 ? '<button type="button" class="fam-lien" data-chercher="oui">Chercher moins cher</button>' : ''}</div>`
+    : choix.possible && lignesConfirmees < plan.lignes.length ? `<div class="fam-choix"><span>Tes prix confirmés suffisent déjà : ${formatKamas(choix.coutConfirme)} de nourriture. Continuer à chercher ferait gagner au mieux ${formatKamas(Math.round(choix.gainMax))}.</span>
+      <button type="button" class="primary-btn" data-chercher="non">J'arrête de chercher</button></div>` : ''}
     <div id="fam-guide-lignes"></div>
     <div id="fam-guide-decouvrir"></div>
     <div class="fam-guide-section" id="fam-guide-etapes"></div>
   </div>`;
 
+  $$('[data-chercher]', root).forEach((btn) => btn.addEventListener('click', () => upsertAchat(achat.id, { chercherMoinsCher: btn.dataset.chercher === 'oui' })));
   renderReserve($('#fam-reserve', root), achat, dejaAcheteEntries, acquis, besoinTotal);
 
   const lignesRoot = $('#fam-guide-lignes', root);

@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { operations } from './familiers-calc.mjs';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT, choisirPlan, avancement } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -368,5 +368,72 @@ describe('lots de 10 partout', () => {
     const res = allEffectiveResources(cat, [{ id: 'R0', prixLot: 295 }, { id: 'R2', prixLot: 4000, lot: LOT }, { id: 'R3', prixLot: 700, lot: LOT }]);
     assert.deepEqual([res[0], res[2], res[3]].map((r) => r.prixLot), [2950, 4000, 700]);
     assert.equal(calcReadyResources(res).length, 4);
+  });
+});
+
+describe('choisirPlan', () => {
+  const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
+
+  /** Un joueur confirme la première ressource non confirmée au vrai prix, plus cher que l'estimation. */
+  const jouer = (besoin, benefice, graine) => {
+    const alea = () => { graine = (graine * 16807) % 2147483647; return graine / 2147483647; };
+    const overrides = [];
+    for (let saisies = 0; ; saisies++) {
+      const ressources = calcReadyResources(allEffectiveResources(catalogue.ressources, overrides));
+      const resByNom = new Map(ressources.map((r) => [r.nom, r]));
+      const res = choisirPlan({ besoin, ressources, achetes: {}, resByNom, benefice });
+      const aConfirmer = res.plan.lignes.find((l) => !resByNom.get(l.ressource.nom).confirmed);
+      if (!aConfirmer) return { saisies, ...res };
+      overrides.push({ id: aConfirmer.ressource.nom, lot: LOT, prixLot: Math.round(aConfirmer.ressource.prixLot * (1.2 + 0.8 * alea())), confirmedAt: new Date().toISOString() });
+      assert.ok(saisies < 70);
+    }
+  };
+
+  test("s'arrête vite même si tous les vrais prix sont plus chers que prévu", () => {
+    for (let graine = 1; graine <= 20; graine++) {
+      const r = jouer(11690, 1500000, graine);
+      assert.ok(r.saisies <= 6, `${r.saisies} saisies`);
+      assert.ok(r.plan.complet);
+      assert.ok(r.gainMax <= 150000);
+    }
+  });
+
+  test('achète plus des ressources bon marché plutôt que quelques unités hors de prix', () => {
+    const r = (nom, prixLot) => ({ nom, xp: 15, lot: 10, prixLot, stock: null, indisponible: false, confirmed: true });
+    const ressources = [r('A', 4000), r('B', 5000), r('C', 6000), { ...r('Cher', 47500), xp: 100 }, { ...r('Pire', 90000), xp: 100 }];
+    const resByNom = new Map(ressources.map((x) => [x.nom, x]));
+    const args = { besoin: 11690, ressources, resByNom, benefice: 1500000 };
+    const { plan } = choisirPlan({ ...args, achetes: {} });
+    assert.ok(plan.complet);
+    assert.ok(!plan.lignes.some((l) => ['Cher', 'Pire'].includes(l.ressource.nom)));
+    const [l] = plan.lignes;
+    const apres = choisirPlan({ ...args, achetes: { [l.ressource.nom]: { lots: l.lots, quantite: l.quantite, cout: l.cout } } });
+    assert.deepEqual(apres.plan.lignes.map((x) => [x.ressource.nom, x.quantite]), plan.lignes.map((x) => [x.ressource.nom, x.quantite]));
+  });
+
+  test('obéit au choix du joueur', () => {
+    const r = (nom, prixLot, confirmed) => ({ nom, xp: 100, lot: 10, prixLot, stock: null, indisponible: false, confirmed });
+    const ressources = [r('A', 5000, true), r('B', 1000, false), r('C', 1000, false), r('D', 1000, false), r('E', 1000, false)];
+    const args = { besoin: 50000, ressources, achetes: {}, resByNom: new Map(ressources.map((x) => [x.nom, x])), benefice: 1000000 };
+    assert.equal(choisirPlan(args).arrete, false);
+    const stop = choisirPlan({ ...args, chercher: false });
+    assert.deepEqual(stop.plan.lignes.map((l) => l.ressource.nom), ['A']);
+    assert.equal(stop.gainMax, 199000);
+    assert.equal(choisirPlan({ ...args, ressources: ressources.slice(1), chercher: false }).arrete, false);
+  });
+});
+
+describe('avancement', () => {
+  const l = (nom, quantite, cout, achetee) => ({ ressource: { nom, xp: 10 }, quantite, cout, achetee });
+  const resByNom = new Map([['A', { confirmed: true }], ['B', { confirmed: true }], ['C', { confirmed: false }]]);
+
+  test('sépare possédé, confirmé et à vérifier', () => {
+    assert.deepEqual(avancement(1000, 300, [l('A', 20, 5, true), l('B', 30, 70, false), l('C', 20, 40, false)], resByNom),
+      { possede: 500, confirme: 300, manque: 500, resteAPayer: 110, prixAVerifier: 1 });
+  });
+
+  test('ne dépasse jamais le besoin', () => {
+    const r = avancement(1000, 5000, [], resByNom);
+    assert.deepEqual([r.possede, r.manque, r.resteAPayer], [1000, 0, 0]);
   });
 });
