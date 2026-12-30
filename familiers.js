@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230a';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230b';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
   planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20261230a';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230a';
+} from './familiers-domain.mjs?v=20261230b';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230b';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -316,6 +316,8 @@ function renderNiveaux(root, familier, op, auMieux) {
   // le prix affiché est celui de l'ancien niveau : le vider évite de l'enregistrer sur le nouveau
   $('#fam-achat-niveau', root).addEventListener('input', () => { prixAchat.value = ''; prixAchat.placeholder = 'son prix'; });
   prixAchat.addEventListener('keydown', (e) => { if (e.key === 'Enter') enregistrerAchat(); });
+  // cliquer sélectionne tout : sinon taper 0 après 59 donne 590
+  $$('.fam-achat input', root).forEach((input) => input.addEventListener('click', () => input.select()));
   $('#fam-achat-ok', root).addEventListener('click', enregistrerAchat);
   $('#fam-achat-retirer', root)?.addEventListener('click', () => enregistrerPrix(de, 0));
 

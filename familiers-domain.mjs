@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20261230a';
+import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20261230b';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
