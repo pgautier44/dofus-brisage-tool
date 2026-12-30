@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230a';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
   planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, SALE_STALE_MS,
-} from './familiers-domain.mjs';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs';
+} from './familiers-domain.mjs?v=20261230a';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230a';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -270,7 +270,7 @@ function renderNiveaux(root, familier, op, auMieux) {
     <strong>Prix d'achat du familier</strong>
     <p class="hint">Le moins cher en vente, sans capacité. Le niveau 0 est souvent le plus intéressant.</p>
     <div class="fam-achat">
-      <label>Niveau <input type="number" id="fam-achat-niveau" min="0" max="99" value="${de}" ${achat?.familierAchete ? 'disabled' : ''}></label>
+      <label>Niveau <input type="number" id="fam-achat-niveau" min="0" max="99" value="${de}"></label>
       <label>Prix <input type="text" id="fam-achat-prix" value="${prixFamilier}" autocomplete="off"></label>
       <button type="button" class="primary-btn" id="fam-achat-ok">Enregistrer</button>
       ${!achat && enVenteHdv.size > 2 ? `<button type="button" class="fam-lien" id="fam-achat-retirer">Niveau ${de} plus en vente</button>` : ''}
@@ -300,7 +300,7 @@ function renderNiveaux(root, familier, op, auMieux) {
   const prixAchat = $('#fam-achat-prix', root);
   const choisirAchat = (niveau) => {
     upsertById(state.data.familiersFamilierMeta, familier.nom, { niveauAchatChoisi: niveau });
-    if (achat && !achat.familierAchete) {
+    if (achat) {
       upsertById(state.data.familiersAchats, achat.id, { niveauAchat: niveau, niveauCible: cible > niveau ? cible : op.a });
     }
   };
