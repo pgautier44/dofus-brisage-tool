@@ -264,7 +264,19 @@ function renderNiveaux(root, familier, op) {
   if (meilleur?.rentable) verdict = `Meilleur niveau : ${meilleur.niveau}, bénéfice ${formatKamas(meilleur.benefice)}`;
   else if (meilleur?.benefice > 0) verdict = `Meilleur niveau : ${meilleur.niveau}, mais trop juste (bénéfice ${formatKamas(meilleur.benefice)})`;
 
+  const enVenteHdv = new Set(familier.annonces.filter((a) => a.niveau != null && a.prix > 0).map((a) => a.niveau));
+
   root.innerHTML = `<div class="fam-niveaux">
+    <strong>Prix d'achat du familier</strong>
+    <p class="hint">Le moins cher en vente, sans capacité. Le niveau 0 est souvent le plus intéressant.</p>
+    <div class="fam-achat">
+      <label>Niveau <input type="number" id="fam-achat-niveau" min="0" max="99" value="${de}" ${achat ? 'disabled' : ''}></label>
+      <label>Prix <input type="text" id="fam-achat-prix" value="${prixFamilier}" autocomplete="off"></label>
+      <button type="button" class="primary-btn" id="fam-achat-ok">Enregistrer</button>
+      ${!achat && enVenteHdv.size > 2 ? `<button type="button" class="fam-lien" id="fam-achat-retirer">Niveau ${de} plus en vente</button>` : ''}
+    </div>
+  </div>
+  <div class="fam-niveaux">
     <strong>Jusqu'à quel niveau le monter ?</strong>
     <p class="hint">Pars du plus haut niveau en vente et descends. Une annonce à la fois, sans capacité : niveau, espace, prix.</p>
     <div class="fam-saisie">
@@ -274,7 +286,6 @@ function renderNiveaux(root, familier, op) {
     <div class="fam-bilan ${meilleur?.rentable ? 'fam-bilan-ok' : ''}">
       <strong>${verdict}</strong>
       <div>${termine ? '✓ Tu peux arrêter : les niveaux en dessous ne feront pas mieux.' : `Continue jusqu'à une annonce à ${formatKamas(prixArret)} ou moins.`}</div>
-      <div class="hint">Familier niveau ${de} compté à ${formatKamas(prixFamilier)}.</div>
     </div>
     ${lignes.map((l) => `<div class="fam-niveau-ligne ${l.niveau === cible ? 'fam-niveau-cible' : ''}">
       <span class="fam-niveau-nom">Niv. ${l.niveau}</span>
@@ -284,6 +295,20 @@ function renderNiveaux(root, familier, op) {
       <button type="button" class="fam-lien" data-retirer="${l.niveau}" title="Plus en vente" aria-label="Retirer le niveau ${l.niveau}">✕</button>
     </div>`).join('')}
   </div>`;
+
+  const prixAchat = $('#fam-achat-prix', root);
+  const enregistrerAchat = () => {
+    const niveau = Number($('#fam-achat-niveau', root).value);
+    if (!Number.isInteger(niveau) || niveau < 0 || niveau > 99) { alert('Le niveau doit être entre 0 et 99.'); return; }
+    const { valeur, erreur } = parsePrix(prixAchat.value);
+    if (erreur) { alert(erreur); return; }
+    enregistrerPrix(niveau, valeur);
+  };
+  // le prix affiché est celui de l'ancien niveau : le vider évite de l'enregistrer sur le nouveau
+  $('#fam-achat-niveau', root).addEventListener('input', () => { prixAchat.value = ''; prixAchat.placeholder = 'son prix'; });
+  prixAchat.addEventListener('keydown', (e) => { if (e.key === 'Enter') enregistrerAchat(); });
+  $('#fam-achat-ok', root).addEventListener('click', enregistrerAchat);
+  $('#fam-achat-retirer', root)?.addEventListener('click', () => enregistrerPrix(de, 0));
 
   const saisie = $('#fam-saisie-annonce', root);
   const ajouter = () => {
