@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20261230b';
+import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20261230c';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
@@ -78,14 +78,19 @@ function overrideByNom(overrides) {
   return m;
 }
 
+/** Tous les prix se saisissent et s'affichent pour cette quantité, quelle que soit celle du catalogue. */
+export const LOT = 10;
+
 /** Toutes les ressources (y compris sans XP connue), overrides appliqués, pour la page
  *  Ressources (recherche/édition). */
 export function allEffectiveResources(catalogueRessources, overrides, now = Date.now()) {
   const byNom = overrideByNom(overrides);
   return catalogueRessources.map((r) => {
     const o = byNom.get(r.nom);
-    const prixLot = o?.prixLot ?? r.prixLot ?? null;
-    const lot = o?.lot ?? r.lot ?? null;
+    const prixSource = o?.prixLot ?? r.prixLot ?? null;
+    const lotSource = o?.lot ?? r.lot ?? LOT;
+    const lot = LOT;
+    const prixLot = prixSource == null ? null : Math.round((prixSource * LOT) / lotSource);
     const xp = o?.xp ?? r.xp ?? null;
     const datePrix = o?.datePrix ?? r.datePrix ?? null;
     const confirmedAt = o?.confirmedAt ?? null;

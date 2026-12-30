@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230b';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230c';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
-  planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20261230b';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230b';
+  planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
+} from './familiers-domain.mjs?v=20261230c';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230c';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -422,7 +422,7 @@ function renderReserve(root, achat, entries, acquis, besoinTotal) {
     if (saisie === null) return;
     const { valeur: prixLot, erreur } = parsePrix(saisie);
     if (erreur) { alert(erreur); return; }
-    updateRes(r.nom, { prixLot, confirmedAt: new Date().toISOString() });
+    updateRes(r.nom, { prixLot, lot: LOT, confirmedAt: new Date().toISOString() });
   }));
   $$('[data-oter]', root).forEach((btn) => btn.addEventListener('click', () => {
     upsertAchat(achat.id, { acquisPartiel: Object.fromEntries(Object.entries(achat.acquisPartiel).filter(([nom]) => nom !== btn.dataset.oter)) });
@@ -491,9 +491,9 @@ function renderGuide(root, achat, familier) {
         ${dejaAchete > 0 ? `<span class="badge fam-badge-deja-pris" title="Déjà acheté pour cette opération">+${dejaAchete} déjà pris</span>` : ''}
         <span class="badge ${r.confirmed ? 'fam-badge-confirme' : 'fam-badge-a-confirmer'}">${r.confirmed ? 'OK' : 'à confirmer'}</span>
       </div>
-      <div class="fam-guide-line-info">${dejaAchete > 0 ? 'encore ' : ''}${ligne.lots} lot(s) de ${r.lot} (${ligne.quantite}${dejaAchete > 0 ? ' en plus' : ''})</div>
+      <div class="fam-guide-line-info">${ligne.quantite} à acheter${dejaAchete > 0 ? ' en plus' : ''} (${ligne.lots} lot${ligne.lots > 1 ? 's' : ''} de ${r.lot})</div>
       <div class="fam-guide-line-price">
-        <input type="text" class="fam-prix-input" value="${r.prixLot ?? ''}" placeholder="prix du lot (Entrée pour valider)">
+        <label>Prix des ${LOT} <input type="text" class="fam-prix-input" value="${r.prixLot ?? ''}"></label>
         <span class="fam-max-price">max ${maxLot != null ? formatKamas(maxLot) : '—'}</span>
       </div>
       <div class="fam-guide-line-actions">
@@ -515,7 +515,7 @@ function renderGuide(root, achat, familier) {
     const confirmerPrix = () => {
       const { valeur, erreur } = parsePrix(input.value);
       if (erreur) { alert(erreur); return; }
-      updateRes(r.nom, { prixLot: valeur, confirmedAt: new Date().toISOString() });
+      updateRes(r.nom, { prixLot: valeur, lot: LOT, confirmedAt: new Date().toISOString() });
     };
     $('.fam-btn-ok', row).addEventListener('click', confirmerPrix);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') confirmerPrix(); });
@@ -543,8 +543,8 @@ function renderGuide(root, achat, familier) {
 
   if (!plan.complet) {
     const decouvrir = aDecouvrir(allRes(), op?.prixMaxParXp ?? 0);
-    $('#fam-guide-decouvrir', root).innerHTML = `<p class="hint">Pas assez de ressources connues : essaie de repérer le prix de l'une de ces ressources sur l'HDV (prix max à l'unité indiqué) :</p>
-      <ul>${decouvrir.map((d) => `<li>${escapeHtml(d.nom)} — max ${formatKamas(d.prixMaxUnite)}/unité</li>`).join('')}</ul>`;
+    $('#fam-guide-decouvrir', root).innerHTML = `<p class="hint">Pas assez de ressources connues : essaie de repérer le prix de l'une de ces ressources sur l'HDV (prix max indiqué pour ${LOT}) :</p>
+      <ul>${decouvrir.map((d) => `<li>${escapeHtml(d.nom)} — max ${formatKamas(d.prixMaxUnite * LOT)} les ${LOT}</li>`).join('')}</ul>`;
   }
 
   renderEtapes($('#fam-guide-etapes', root), achat, familier, plan, op, lignesConfirmees === plan.lignes.length && plan.complet);
@@ -585,7 +585,7 @@ function renderEtapesSteps(root, achat, familier, plan, op) {
           <input type="checkbox" data-nom="${escapeHtml(l.ressource.nom)}" ${l.achetee ? 'checked' : ''}>
           <span class="fam-step-check-text">
             <span><strong>${escapeHtml(l.ressource.nom)}</strong>${dejaAchete > 0 && !l.achetee ? ` <span class="badge fam-badge-deja-pris">${dejaAchete} déjà pris</span>` : ''}</span>
-            <span class="hint">${l.achetee ? `✓ ${l.quantite + dejaAchete} acheté(s)` : `${dejaAchete > 0 ? 'Encore ' : ''}${l.quantite} à acheter : ${l.lots} lot(s) de ${l.ressource.lot} à ${formatKamas(l.ressource.prixLot)} = ${formatKamas(l.cout)}`}</span>
+            <span class="hint">${l.achetee ? `✓ ${l.quantite + dejaAchete} acheté(s)` : `${dejaAchete > 0 ? 'Encore ' : ''}${l.quantite} à acheter : ${l.lots} lot${l.lots > 1 ? 's' : ''} de ${l.ressource.lot} à ${formatKamas(l.ressource.prixLot)} = ${formatKamas(l.cout)}`}</span>
           </span></label></div>`;
       }).join('')}
     </div>
@@ -712,7 +712,6 @@ function renderRessources() {
       <td>${escapeHtml(r.type)}</td>
       <td>${r.niveau ?? '—'}</td>
       <td><input type="text" class="fam-res-xp" data-nom="${escapeHtml(r.nom)}" value="${r.xp ?? ''}" placeholder="?" style="width:60px;"></td>
-      <td><input type="text" class="fam-res-lot" data-nom="${escapeHtml(r.nom)}" value="${r.lot ?? ''}" style="width:50px;"></td>
       <td><input type="text" class="fam-res-prix" data-nom="${escapeHtml(r.nom)}" value="${r.prixLot ?? ''}" style="width:90px;"></td>
       <td>${r.coutXp != null ? r.coutXp.toFixed(2) : '—'}</td>
       <td>${r.indisponible ? '🚫' : r.stock != null ? r.stock : '—'}</td>
@@ -723,10 +722,9 @@ function renderRessources() {
     const nom = btn.dataset.nom;
     const row = btn.closest('tr');
     const xp = Number($('.fam-res-xp', row).value.replace(',', '.')) || null;
-    const lot = Number($('.fam-res-lot', row).value) || null;
     const { valeur, erreur } = parsePrix($('.fam-res-prix', row).value);
     if (erreur) { alert(erreur); return; }
-    updateRes(nom, { xp, lot, prixLot: valeur });
+    updateRes(nom, { xp, lot: LOT, prixLot: valeur });
   }));
 }
 

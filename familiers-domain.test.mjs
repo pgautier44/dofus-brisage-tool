@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { operations } from './familiers-calc.mjs';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -66,7 +66,7 @@ describe('parseCollage', () => {
 });
 
 describe('allEffectiveResources', () => {
-  const catalogue = [{ nom: 'Test', type: 'Os', niveau: 50, monstre: true, xp: 10, lot: 5, prixLot: 100, datePrix: '2026-01-01' }];
+  const catalogue = [{ nom: 'Test', type: 'Os', niveau: 50, monstre: true, xp: 10, lot: 10, prixLot: 100, datePrix: '2026-01-01' }];
 
   test('sans override, renvoie les valeurs du catalogue', () => {
     const [r] = allEffectiveResources(catalogue, []);
@@ -353,5 +353,20 @@ describe('repas', () => {
   test('le surplus redevient disponible pour un autre familier', () => {
     const achats = [{ id: 'a', familierNom: 'A', nourriFait: true, statut: 'termine', acquisPartiel: { [S]: 300, [P]: 1000 }, nourritureDonnee: { [P]: 700 } }];
     assert.deepEqual(nourritureReutilisable(achats, 'b')[0].ressources, { [S]: 300, [P]: 300 });
+  });
+});
+
+describe('lots de 10 partout', () => {
+  const cat = [1, 10, 100, null].map((lot, i) => ({ nom: `R${i}`, xp: 50, lot, prixLot: lot && 300 * lot }));
+
+  test('convertit les prix du catalogue, quel que soit leur lot', () => {
+    const res = allEffectiveResources(cat, []);
+    assert.deepEqual(res.map((r) => [r.lot, r.prixLot]), [[10, 3000], [10, 3000], [10, 3000], [10, null]]);
+  });
+
+  test('garde le sens des prix saisis avant (lot du catalogue) et après (lot de 10)', () => {
+    const res = allEffectiveResources(cat, [{ id: 'R0', prixLot: 295 }, { id: 'R2', prixLot: 4000, lot: LOT }, { id: 'R3', prixLot: 700, lot: LOT }]);
+    assert.deepEqual([res[0], res[2], res[3]].map((r) => r.prixLot), [2950, 4000, 700]);
+    assert.equal(calcReadyResources(res).length, 4);
   });
 });

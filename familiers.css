@@ -121,3 +121,4 @@
 .panel .fam-achat label, .fam-achat label { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; }
 .fam-achat input[type="number"] { width: 70px; }
 .fam-achat input[type="text"] { width: 130px; }
+.panel .fam-guide-line-price label, .fam-guide-line-price label { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; font-size: 0.88rem; }
