@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { operations } from './familiers-calc.mjs';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT, choisirPlan, avancement } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT, choisirPlan, avancement, PRIX_CONFIRMES_MIN } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -374,7 +374,7 @@ describe('lots de 10 partout', () => {
 describe('choisirPlan', () => {
   const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
 
-  /** Un joueur confirme la première ressource non confirmée au vrai prix, plus cher que l'estimation. */
+  /** Un joueur saisit les prix demandés un par un, tous plus chers que l'estimation. */
   const jouer = (besoin, benefice, graine) => {
     const alea = () => { graine = (graine * 16807) % 2147483647; return graine / 2147483647; };
     const overrides = [];
@@ -382,9 +382,9 @@ describe('choisirPlan', () => {
       const ressources = calcReadyResources(allEffectiveResources(catalogue.ressources, overrides));
       const resByNom = new Map(ressources.map((r) => [r.nom, r]));
       const res = choisirPlan({ besoin, ressources, achetes: {}, resByNom, benefice });
-      const aConfirmer = res.plan.lignes.find((l) => !resByNom.get(l.ressource.nom).confirmed);
-      if (!aConfirmer) return { saisies, ...res };
-      overrides.push({ id: aConfirmer.ressource.nom, lot: LOT, prixLot: Math.round(aConfirmer.ressource.prixLot * (1.2 + 0.8 * alea())), confirmedAt: new Date().toISOString() });
+      const r = res.arrete ? null : [...res.plan.lignes.map((l) => l.ressource).filter((x) => !x.confirmed), ...res.candidats][0];
+      if (!r) return { saisies, ...res };
+      overrides.push({ id: r.nom, lot: LOT, prixLot: Math.round(r.prixLot * (1.2 + 0.8 * alea())), confirmedAt: new Date().toISOString() });
       assert.ok(saisies < 70);
     }
   };
@@ -392,7 +392,8 @@ describe('choisirPlan', () => {
   test("s'arrête vite même si tous les vrais prix sont plus chers que prévu", () => {
     for (let graine = 1; graine <= 20; graine++) {
       const r = jouer(11690, 1500000, graine);
-      assert.ok(r.saisies <= 6, `${r.saisies} saisies`);
+      assert.ok(r.arrete);
+      assert.ok(r.saisies >= PRIX_CONFIRMES_MIN && r.saisies <= PRIX_CONFIRMES_MIN + 3, `${r.saisies} saisies`);
       assert.ok(r.plan.complet);
       assert.ok(r.gainMax <= 150000);
     }
@@ -409,6 +410,24 @@ describe('choisirPlan', () => {
     const [l] = plan.lignes;
     const apres = choisirPlan({ ...args, achetes: { [l.ressource.nom]: { lots: l.lots, quantite: l.quantite, cout: l.cout } } });
     assert.deepEqual(apres.plan.lignes.map((x) => [x.ressource.nom, x.quantite]), plan.lignes.map((x) => [x.ressource.nom, x.quantite]));
+  });
+
+  test("compare 10 prix, propose ceux qui manquent d'un coup, puis se débloque", () => {
+    const r = (i, confirmed) => ({ nom: `R${i}`, xp: 20, lot: 10, prixLot: 4000 + i * 100, stock: null, indisponible: false, confirmed });
+    const avec = (n) => {
+      const ressources = Array.from({ length: 15 }, (_, i) => r(i, i < n));
+      return choisirPlan({ besoin: 10000, ressources, achetes: {}, resByNom: new Map(ressources.map((x) => [x.nom, x])), benefice: 1000000 });
+    };
+    assert.deepEqual(avec(6).candidats.map((x) => x.nom), ['R6', 'R7', 'R8', 'R9']);
+    assert.equal(avec(6).arrete, false);
+    assert.ok(avec(6).plan.lignes.every((l) => l.ressource.confirmed));
+    assert.equal(avec(10).arrete, true);
+    assert.deepEqual(avec(10).candidats, []);
+    assert.equal(avec(0).plan.lignes.length + avec(0).candidats.length, 10);
+  });
+
+  test('rien à demander quand toute la nourriture est déjà là', () => {
+    assert.equal(choisirPlan({ besoin: 0, ressources: [], achetes: {}, resByNom: new Map(), benefice: 0 }).arrete, true);
   });
 
   test('obéit au choix du joueur', () => {

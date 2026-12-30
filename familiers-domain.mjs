@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20261230e';
+import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20261230f';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
@@ -354,7 +354,7 @@ export function repas(de, cible, disponibles, resByNom, xpNiveaux) {
   return { lignes, manque: Math.max(0, xpNiveaux[cible] - xp) };
 }
 
-export const PRIX_CONFIRMES_MIN = 4;   // assez de vrais prix pour ne pas tout miser sur une ressource
+export const PRIX_CONFIRMES_MIN = 10;  // nombre de vrais prix à comparer avant d'acheter
 export const ECART_NEGLIGEABLE = 0.10; // part du bénéfice en dessous de laquelle chercher encore ne vaut pas le coup
 
 /** Parmi les ressources confirmées, celles qui donnent le plan le moins cher : écarter les plus chères
@@ -371,21 +371,33 @@ function meilleuresConfirmees(besoin, confirmes) {
 }
 
 /**
- * Les prix du catalogue non vérifiés sont souvent trop optimistes : chaque vrai prix saisi ferait
- * remplacer la ressource par une autre estimation, sans fin. Dès que les prix confirmés suffisent,
- * on s'y tient. `chercher` : true = toujours chercher moins cher, false = s'arrêter, sinon automatique.
- * gainMax : ce que ferait gagner, au mieux, la vérification d'autres prix.
+ * Plan fait avec les seuls prix vérifiés dès qu'ils suffisent : ceux du catalogue sont souvent trop
+ * optimistes. `arrete` : assez de prix comparés, et en vérifier d'autres rapporterait peu.
+ * `candidats` : les prochains prix à vérifier, les plus prometteurs d'abord.
+ * `chercher` : true = toujours chercher moins cher, false = s'arrêter, sinon automatique.
  */
 export function choisirPlan({ besoin, ressources, achetes, resByNom, benefice, chercher }) {
   const ideal = planAvecAchats(besoin, ressources, achetes, resByNom);
   const confirmes = ressources.filter((r) => r.confirmed && r.prixLot > 0 && !r.indisponible);
   const retenues = meilleuresConfirmees(besoin, confirmes);
   const sur = planAvecAchats(besoin, retenues, achetes, resByNom);
+  const possible = sur.complet;
+  const plan = possible ? sur : ideal;
   const gainMax = Math.max(0, sur.cout - ideal.cout);
-  const possible = sur.complet && confirmes.length > 0;
-  const automatique = confirmes.length >= PRIX_CONFIRMES_MIN && gainMax <= ECART_NEGLIGEABLE * Math.max(0, benefice);
-  const arrete = possible && (chercher === false || (chercher !== true && automatique));
-  return { plan: arrete ? sur : ideal, arrete, possible, gainMax, coutConfirme: sur.cout, retenues, nbConfirmes: confirmes.length };
+  const nbConfirmes = confirmes.length;
+
+  const dansPlan = new Set(plan.lignes.map((l) => l.ressource.nom));
+  const aVerifier = ressources
+    .filter((r) => !r.confirmed && r.prixLot > 0 && !r.indisponible && !dansPlan.has(r.nom))
+    .filter((r) => 100 * r.lot * r.xp >= besoin * 0.03) // sinon trop de clics pour trop peu d'XP
+    .sort((a, b) => coutXp(a) - coutXp(b));
+  const dejaDemandes = plan.lignes.filter((l) => !l.achetee && !l.ressource.confirmed).length;
+
+  const toutAchete = plan.complet && plan.lignes.every((l) => l.achetee);
+  const suffisant = nbConfirmes >= PRIX_CONFIRMES_MIN && gainMax <= ECART_NEGLIGEABLE * Math.max(0, benefice);
+  const arrete = toutAchete || (possible && (chercher === false || aVerifier.length === 0 || (chercher !== true && suffisant)));
+  const manquants = Math.max(PRIX_CONFIRMES_MIN - nbConfirmes - dejaDemandes, possible ? 1 : 0);
+  return { plan, arrete, possible, gainMax, retenues, confirmes, nbConfirmes, candidats: arrete ? [] : aVerifier.slice(0, manquants) };
 }
 
 /** Où en est la nourriture : XP possédée, XP dont le prix est confirmé, et ce qu'il reste à payer. */

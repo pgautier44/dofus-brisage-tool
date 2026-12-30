@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230e';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230f';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
   choisirPlan, PRIX_CONFIRMES_MIN, avancement, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20261230e';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230e';
+} from './familiers-domain.mjs?v=20261230f';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230f';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -437,6 +437,42 @@ function renderReserve(root, achat, entries, acquis, besoinTotal) {
   }));
 }
 
+let focusCandidat = false;
+
+/** Les prix qu'il reste à vérifier, tous affichés d'un coup pour savoir combien il en reste. */
+function renderCandidats(root, choix, plan) {
+  if (!choix.candidats.length) return;
+  const plusCher = choix.possible ? Math.max(...plan.lignes.filter((l) => !l.achetee).map((l) => l.ressource.coutXp)) : null;
+  root.innerHTML = `<div class="fam-candidats"><strong>Prix à saisir (${choix.candidats.length})</strong>
+    ${choix.candidats.map((r) => `<div class="fam-candidat" data-nom="${escapeHtml(r.nom)}">
+      <span class="fam-candidat-nom">${escapeHtml(r.nom)}</span>
+      <label>Prix des ${LOT} <input type="text" value="${r.prixLot}" autocomplete="off"></label>
+      <button type="button" class="secondary-btn" data-action="ok">Prix OK</button>
+      <button type="button" class="cancel-btn" data-action="indispo">Indisponible</button>
+      ${plusCher > 0 ? `<span class="hint">intéressant sous ${formatKamas(Math.floor(plusCher * r.xp * r.lot))}</span>` : ''}
+    </div>`).join('')}</div>`;
+  $$('.fam-candidat', root).forEach((ligne) => {
+    const nom = ligne.dataset.nom;
+    const input = $('input', ligne);
+    const valider = () => {
+      const { valeur, erreur } = parsePrix(input.value);
+      if (erreur) { alert(erreur); return; }
+      focusCandidat = true;
+      updateRes(nom, { prixLot: valeur, lot: LOT, confirmedAt: new Date().toISOString() });
+    };
+    input.addEventListener('click', () => input.select());
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') valider(); });
+    $('[data-action="ok"]', ligne).addEventListener('click', valider);
+    $('[data-action="indispo"]', ligne).addEventListener('click', () => updateRes(nom, { indisponible: true, indisponibleAt: new Date().toISOString() }));
+  });
+  if (focusCandidat) {
+    focusCandidat = false;
+    const premier = $('.fam-candidat input', root);
+    premier.focus({ preventScroll: true });
+    premier.select();
+  }
+}
+
 /** Rentabilité avec les seuls prix confirmés, pour ne pas annoncer un bénéfice basé sur des estimations. */
 function opAuxPrixConfirmes(op, familier, achat, resByNom, ressources) {
   const { lignes } = comparerNiveaux(familier, achat.niveauAchat, ressources, xpNiveaux(), resByNom, achat);
@@ -468,18 +504,17 @@ function renderGuide(root, achat, familier) {
   const op = choix.arrete ? opAuxPrixConfirmes(opEstimee, familier, achat, resByNomAvant, choix.retenues) : opEstimee;
 
   const resByNom = new Map(allRes().map((r) => [r.nom, r]));
-  const lignesConfirmees = plan.lignes.filter((l) => l.achetee || resByNom.get(l.ressource.nom)?.confirmed).length;
   const nbAchetees = plan.lignes.filter((l) => l.achetee).length;
 
   const dejaAcheteEntries = Object.entries(achat.acquisPartiel || {}).filter(([, qte]) => qte > 0);
 
   const etat = avancement(besoinTotal, acquis, plan.lignes, resByNom);
   const totalXp = Math.round(acquis) + plan.lignes.reduce((t, l) => t + Math.floor(l.quantite * l.ressource.xp), 0);
-  const prixRestants = Math.max(1, Math.min(etat.prixAVerifier, PRIX_CONFIRMES_MIN - choix.nbConfirmes));
+  const prixRestants = Math.max(1, PRIX_CONFIRMES_MIN - choix.nbConfirmes);
   const pct = (xp) => (besoinTotal > 0 ? (xp / besoinTotal) * 100 : 100).toFixed(1);
 
   root.innerHTML = `<div class="fam-guide-section">
-    <div class="fam-guide-progress">2. Confirmation des prix — ${lignesConfirmees} / ${plan.lignes.length} confirmés${nbAchetees ? ` · <span class="fam-achetees-count">✓ ${nbAchetees} acheté(s)</span>` : ''}${!plan.complet ? ' <span class="badge no-data">plan incomplet</span>' : ''}</div>
+    <div class="fam-guide-progress">2. Nourriture${nbAchetees ? ` · <span class="fam-achetees-count">✓ ${nbAchetees} acheté(s)</span>` : ''}</div>
     <div id="fam-reserve"></div>
     <div class="fam-avancement">
       <strong>Où j'en suis pour le niveau ${achat.niveauCible}</strong>
@@ -492,11 +527,15 @@ function renderGuide(root, achat, familier) {
         }).join('')}
         <tr class="total"><td>= Total</td><td>${formatKamas(totalXp)} / ${formatKamas(besoinTotal)} XP</td><td>${etat.resteAPayer > 0 ? `${formatKamas(etat.resteAPayer)} kamas` : ''}</td></tr>
       </tbody></table>
-      ${!plan.complet ? '<div class="fam-etat">Il manque encore des ressources : ajoute des prix.</div>'
-    : etat.prixAVerifier > 0 ? `<div class="fam-etat">✏️ Encore <strong>${prixRestants} prix</strong> à saisir au minimum.${choix.possible ? ` <button type="button" class="secondary-btn" data-chercher="non">J'arrête là (${formatKamas(choix.coutConfirme)} kamas avec mes prix)</button>` : ''}</div>`
-    : `<div class="fam-etat fam-etat-ok">✓ <strong>Saisie terminée</strong> : ${etat.resteAPayer > 0 ? 'tu peux acheter ce qui est dans ce tableau.' : 'tu as toute la nourriture.'}</div>
-      ${choix.arrete && choix.gainMax > 0 && nbAchetees === 0 ? `<div class="hint">Facultatif : saisir d'autres prix ferait économiser ${formatKamas(Math.round(choix.gainMax))} kamas au mieux. <button type="button" class="fam-lien" data-chercher="oui">Continuer à chercher</button></div>` : ''}`}
+      ${choix.arrete ? `<div class="fam-etat fam-etat-ok">✓ <strong>Saisie terminée</strong> : ${etat.resteAPayer > 0 ? `c'est le moins cher parmi les ${choix.nbConfirmes} prix comparés, tu peux acheter.` : 'tu as toute la nourriture.'}</div>
+      ${choix.gainMax > 0 && etat.resteAPayer > 0 ? `<div class="hint">Facultatif : comparer d'autres prix ferait économiser ${formatKamas(Math.round(choix.gainMax))} kamas au mieux. <button type="button" class="fam-lien" data-chercher="oui">Comparer d'autres prix</button></div>` : ''}`
+    : `<div class="fam-etat">✏️ <strong>${choix.nbConfirmes} prix comparés sur ${Math.max(PRIX_CONFIRMES_MIN, choix.nbConfirmes + 1)}</strong> : encore ${prixRestants} à saisir ci-dessous.${choix.possible ? ` <button type="button" class="secondary-btn" data-chercher="non">J'arrête là, j'achète ce tableau</button>` : ''}</div>`}
+      ${choix.nbConfirmes ? `<details class="fam-compares"><summary>Voir les ${choix.nbConfirmes} prix comparés</summary>
+        <table class="fam-bilan-xp"><thead><tr><th>Du moins cher au plus cher</th><th>Prix des ${LOT}</th><th>Pour 1 000 XP</th></tr></thead><tbody>
+        ${[...choix.confirmes].sort((a, b) => a.coutXp - b.coutXp).map((r) => `<tr class="${plan.lignes.some((l) => l.ressource.nom === r.nom) ? 'fait' : ''}"><td>${escapeHtml(r.nom)}</td><td>${formatKamas(r.prixLot)}</td><td>${formatKamas(Math.round(r.coutXp * 1000))}</td></tr>`).join('')}
+        </tbody></table></details>` : ''}
     </div>
+    <div id="fam-candidats"></div>
     <div id="fam-guide-lignes"></div>
     <div id="fam-guide-decouvrir"></div>
     <div class="fam-guide-section" id="fam-guide-etapes"></div>
@@ -504,6 +543,8 @@ function renderGuide(root, achat, familier) {
 
   $$('[data-chercher]', root).forEach((btn) => btn.addEventListener('click', () => upsertAchat(achat.id, { chercherMoinsCher: btn.dataset.chercher === 'oui' })));
   renderReserve($('#fam-reserve', root), achat, dejaAcheteEntries, acquis, besoinTotal);
+
+  renderCandidats($('#fam-candidats', root), choix, plan);
 
   const lignesRoot = $('#fam-guide-lignes', root);
   plan.lignes.forEach((ligne) => {
@@ -587,11 +628,11 @@ function renderGuide(root, achat, familier) {
       <ul>${decouvrir.map((d) => `<li>${escapeHtml(d.nom)} — max ${formatKamas(d.prixMaxUnite * LOT)} les ${LOT}</li>`).join('')}</ul>`;
   }
 
-  renderEtapes($('#fam-guide-etapes', root), achat, familier, plan, op, lignesConfirmees === plan.lignes.length && plan.complet);
+  renderEtapes($('#fam-guide-etapes', root), achat, familier, plan, op, choix.arrete);
 }
 
 function renderEtapes(root, achat, familier, plan, op, prixOk) {
-  if (!prixOk) { root.innerHTML = '<p class="fam-step-locked">3. Étapes verrouillées tant que tous les prix ne sont pas confirmés.</p>'; return; }
+  if (!prixOk) { root.innerHTML = '<p class="fam-step-locked">3. Les étapes suivantes apparaîtront quand la saisie des prix sera terminée.</p>'; return; }
 
   if (!op || !op.rentable) {
     const texte = !op || op.benefice < 0
