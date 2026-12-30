@@ -122,11 +122,15 @@
 .fam-achat input[type="number"] { width: 70px; }
 .fam-achat input[type="text"] { width: 130px; }
 .panel .fam-guide-line-price label, .fam-guide-line-price label { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; font-size: 0.88rem; }
-.fam-choix { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel); border: 2px solid var(--rel-pas-rentable); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.9rem; }
-.fam-choix-ok { background: #dff3d8; border-color: var(--rentable); }
-.fam-choix button { flex: none; }
 .fam-avancement { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; font-size: 0.92rem; }
 .fam-avancement .hint { margin: 0 0 6px; }
 .fam-barre { display: flex; height: 14px; margin: 8px 0 4px; border-radius: 7px; overflow: hidden; background: var(--border); }
 .fam-barre-possede { background: var(--rentable); }
 .fam-barre-confirme { background: #a9dc9c; }
+.fam-bilan-xp { width: 100%; margin: 6px 0; font-size: 0.9rem; }
+.fam-bilan-xp td { padding: 5px 6px; }
+.fam-bilan-xp td:not(:first-child) { text-align: right; white-space: nowrap; }
+.fam-bilan-xp .fait td { background: #dff3d8; }
+.fam-bilan-xp .total td { font-weight: 700; border-top: 2px solid var(--border); }
+.fam-etat { padding: 8px 10px; border-radius: 6px; border: 2px solid var(--rel-pas-rentable); margin: 6px 0; }
+.fam-etat-ok { border-color: var(--rentable); background: #dff3d8; }

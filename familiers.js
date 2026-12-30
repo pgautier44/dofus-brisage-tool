@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230d';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230e';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
-  choisirPlan, avancement, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20261230d';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230d';
+  choisirPlan, PRIX_CONFIRMES_MIN, avancement, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
+} from './familiers-domain.mjs?v=20261230e';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230e';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -474,22 +474,29 @@ function renderGuide(root, achat, familier) {
   const dejaAcheteEntries = Object.entries(achat.acquisPartiel || {}).filter(([, qte]) => qte > 0);
 
   const etat = avancement(besoinTotal, acquis, plan.lignes, resByNom);
+  const totalXp = Math.round(acquis) + plan.lignes.reduce((t, l) => t + Math.floor(l.quantite * l.ressource.xp), 0);
+  const prixRestants = Math.max(1, Math.min(etat.prixAVerifier, PRIX_CONFIRMES_MIN - choix.nbConfirmes));
   const pct = (xp) => (besoinTotal > 0 ? (xp / besoinTotal) * 100 : 100).toFixed(1);
 
   root.innerHTML = `<div class="fam-guide-section">
-    <div class="fam-avancement">
-      <strong>Nourriture jusqu'au niveau ${achat.niveauCible} : ${etat.manque > 0 ? `tu as ${Math.floor(pct(etat.possede))} %` : 'tu as tout ✓'}</strong>
-      <div class="fam-barre"><span class="fam-barre-possede" style="width:${pct(etat.possede)}%"></span><span class="fam-barre-confirme" style="width:${pct(etat.confirme)}%"></span></div>
-      <div class="hint">${formatKamas(etat.possede)} XP sur ${formatKamas(besoinTotal)}</div>
-      ${etat.manque > 0 ? `<div>Il manque <strong>${formatKamas(etat.manque)} XP</strong>, soit environ <strong>${formatKamas(etat.resteAPayer)} kamas</strong> à acheter.</div>
-      <div>${etat.prixAVerifier > 0 ? `Encore <strong>${etat.prixAVerifier} prix</strong> à vérifier dans la liste.` : '✓ Tous les prix sont vérifiés, tu peux acheter.'}</div>` : ''}
-    </div>
     <div class="fam-guide-progress">2. Confirmation des prix — ${lignesConfirmees} / ${plan.lignes.length} confirmés${nbAchetees ? ` · <span class="fam-achetees-count">✓ ${nbAchetees} acheté(s)</span>` : ''}${!plan.complet ? ' <span class="badge no-data">plan incomplet</span>' : ''}</div>
     <div id="fam-reserve"></div>
-    ${choix.arrete && besoin > 0 ? `<div class="fam-choix fam-choix-ok"><span>✓ <strong>Liste la moins chère</strong> avec les prix que tu as vérifiés.${choix.gainMax > 0 ? ` En vérifier d'autres ferait gagner au mieux ${formatKamas(Math.round(choix.gainMax))}.` : ''}</span>
-      ${choix.gainMax > 0 ? '<button type="button" class="fam-lien" data-chercher="oui">Chercher moins cher</button>' : ''}</div>`
-    : choix.possible && lignesConfirmees < plan.lignes.length ? `<div class="fam-choix"><span>Tes prix confirmés suffisent déjà : ${formatKamas(choix.coutConfirme)} de nourriture. Continuer à chercher ferait gagner au mieux ${formatKamas(Math.round(choix.gainMax))}.</span>
-      <button type="button" class="primary-btn" data-chercher="non">J'arrête de chercher</button></div>` : ''}
+    <div class="fam-avancement">
+      <strong>Où j'en suis pour le niveau ${achat.niveauCible}</strong>
+      <div class="fam-barre"><span class="fam-barre-possede" style="width:${pct(etat.possede)}%"></span><span class="fam-barre-confirme" style="width:${pct(etat.confirme)}%"></span></div>
+      <table class="fam-bilan-xp"><tbody>
+        <tr class="fait"><td>✓ Ce que j'ai déjà</td><td>${formatKamas(Math.round(acquis))} XP</td><td></td></tr>
+        ${plan.lignes.map((l) => {
+          const ok = l.achetee || resByNom.get(l.ressource.nom)?.confirmed;
+          return `<tr class="${l.achetee ? 'fait' : ''}"><td>${l.achetee ? '✓ Acheté :' : '+ À acheter :'} ${l.quantite} ${escapeHtml(l.ressource.nom)}</td><td>${formatKamas(Math.floor(l.quantite * l.ressource.xp))} XP</td><td>${l.achetee ? '' : `${ok ? '' : '≈ '}${formatKamas(l.cout)} kamas`}</td></tr>`;
+        }).join('')}
+        <tr class="total"><td>= Total</td><td>${formatKamas(totalXp)} / ${formatKamas(besoinTotal)} XP</td><td>${etat.resteAPayer > 0 ? `${formatKamas(etat.resteAPayer)} kamas` : ''}</td></tr>
+      </tbody></table>
+      ${!plan.complet ? '<div class="fam-etat">Il manque encore des ressources : ajoute des prix.</div>'
+    : etat.prixAVerifier > 0 ? `<div class="fam-etat">✏️ Encore <strong>${prixRestants} prix</strong> à saisir au minimum.${choix.possible ? ` <button type="button" class="secondary-btn" data-chercher="non">J'arrête là (${formatKamas(choix.coutConfirme)} kamas avec mes prix)</button>` : ''}</div>`
+    : `<div class="fam-etat fam-etat-ok">✓ <strong>Saisie terminée</strong> : ${etat.resteAPayer > 0 ? 'tu peux acheter ce qui est dans ce tableau.' : 'tu as toute la nourriture.'}</div>
+      ${choix.arrete && choix.gainMax > 0 && nbAchetees === 0 ? `<div class="hint">Facultatif : saisir d'autres prix ferait économiser ${formatKamas(Math.round(choix.gainMax))} kamas au mieux. <button type="button" class="fam-lien" data-chercher="oui">Continuer à chercher</button></div>` : ''}`}
+    </div>
     <div id="fam-guide-lignes"></div>
     <div id="fam-guide-decouvrir"></div>
     <div class="fam-guide-section" id="fam-guide-etapes"></div>

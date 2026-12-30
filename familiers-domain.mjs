@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20261230d';
+import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20261230e';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
@@ -385,7 +385,7 @@ export function choisirPlan({ besoin, ressources, achetes, resByNom, benefice, c
   const possible = sur.complet && confirmes.length > 0;
   const automatique = confirmes.length >= PRIX_CONFIRMES_MIN && gainMax <= ECART_NEGLIGEABLE * Math.max(0, benefice);
   const arrete = possible && (chercher === false || (chercher !== true && automatique));
-  return { plan: arrete ? sur : ideal, arrete, possible, gainMax, coutConfirme: sur.cout, retenues };
+  return { plan: arrete ? sur : ideal, arrete, possible, gainMax, coutConfirme: sur.cout, retenues, nbConfirmes: confirmes.length };
 }
 
 /** Où en est la nourriture : XP possédée, XP dont le prix est confirmé, et ce qu'il reste à payer. */
