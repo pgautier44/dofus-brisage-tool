@@ -284,6 +284,17 @@ describe('comparerNiveaux', () => {
     assert.ok(l71.rentable);
   });
 
+  test("respecte le niveau d'achat choisi, et signale le meilleur", () => {
+    const f = { nom: 'X', annonces: [{ niveau: 0, prix: 1300000 }, { niveau: 59, prix: 1000000 }, { niveau: 95, prix: 7000000 }] };
+    const [auto] = classement([f], pretes, catalogue.xpNiveaux);
+    assert.equal(auto.operation.de, 59);
+    const [choisi] = classement([{ ...f, niveauAchatChoisi: 0 }], pretes, catalogue.xpNiveaux);
+    assert.equal(choisi.operation.de, 0);
+    assert.equal(choisi.auMieux.de, 59);
+    const [disparu] = classement([{ ...f, niveauAchatChoisi: 12 }], pretes, catalogue.xpNiveaux);
+    assert.equal(disparu.operation.de, 59);
+  });
+
   test("un prix d'achat absurde laisse le familier dans le classement, pour pouvoir le corriger", () => {
     const f = { nom: 'X', annonces: [{ niveau: 0, prix: 49000000 }, { niveau: 85, prix: 3650000 }] };
     const [ligne] = classement([f], pretes, catalogue.xpNiveaux);

@@ -132,6 +132,7 @@ export function effectiveFamiliers(catalogueFamiliers, annonceOverrides, familie
       prixMoyen: meta?.prixMoyen ?? f.prixMoyen ?? null,
       releveLe: meta?.releveLeAt ?? f.releveLe ?? null,
       favori: !!meta?.favori,
+      niveauAchatChoisi: meta?.niveauAchatChoisi ?? null,
       annonces: effectiveAnnonces(f, annonceOverrides),
     };
   });
@@ -210,13 +211,14 @@ export function classement(familiers, ressources, xpNiveaux, now = Date.now()) {
     // Toutes les opérations (pas seulement celles qui achètent au niveau 0) : il n'y a pas
     // toujours un exemplaire en vente exactement au niveau 0 sur l'HDV.
     const ops = operations(sansAnnoncesInutiles(familier), ressources, xpNiveaux);
-    const best = ops.sort((a, b) => b.benefice - a.benefice)[0];
-    if (!best) continue;
+    const auMieux = ops.sort((a, b) => b.benefice - a.benefice)[0];
+    if (!auMieux) continue;
+    const best = ops.find((o) => o.de === familier.niveauAchatChoisi) || auMieux;
     const prix100 = familier.annonces.find((a) => a.niveau === 100)?.prix ?? null;
     const incertain = familier.prixMoyen != null && prix100 != null && prix100 > familier.prixMoyen * 1.2;
     const dateRef = familier.annonces.find((a) => a.niveau === 100)?.dateObtenue || familier.releveLe;
     lignes.push({
-      familier, operation: best,
+      familier, operation: best, auMieux,
       incertain,
       aRevérifier: dateRef ? !isFresh(dateRef, STALE_PRICE_MS, now) : false,
     });

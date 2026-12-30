@@ -193,7 +193,7 @@ function renderClassement() {
 function renderVerdict(ligne) {
   const panel = $('#fam-verdict-panel');
   if (!ligne) { panel.innerHTML = '<p class="hint">Sélectionne un familier dans le classement.</p>'; return; }
-  const { familier, operation: op, incertain, aRevérifier } = ligne;
+  const { familier, operation: op, auMieux, incertain, aRevérifier } = ligne;
   let verdictClass = 'fam-verdict-bon', verdictTexte = 'Bon plan';
   if (op.benefice < 0) { verdictClass = 'fam-verdict-a-eviter'; verdictTexte = 'À éviter'; }
   else if (op.marge < MARGE_MIN) { verdictClass = 'fam-verdict-trop-juste'; verdictTexte = 'Trop juste'; }
@@ -218,7 +218,7 @@ function renderVerdict(ligne) {
        Récupéré après taxe (${TAXE * 100}%) : ${formatKamas(op.vente * (1 - TAXE))}</p>
     ${court ? `<div class="fam-coup-court"><strong>Coup court possible :</strong> niveau ${court.de} → ${court.a}, bénéfice ${formatKamas(court.benefice)}, marge ${(court.marge * 100).toFixed(1)}%</div>` : ''}
     <div id="fam-niveaux"></div>
-    <div class="form-actions"><button type="button" class="primary-btn" id="fam-lancer-btn">${enCours ? "Reprendre l'opération en cours" : ventes.length ? 'Lancer une nouvelle opération' : 'Lancer cette opération'}</button></div>
+    <div class="form-actions ${enCours && enCours.id === state.activeAchatId ? 'hidden' : ''}"><button type="button" class="primary-btn" id="fam-lancer-btn">${enCours ? "Reprendre l'opération en cours" : ventes.length ? 'Lancer une nouvelle opération' : 'Lancer cette opération'}</button></div>
     <div id="fam-guide-root"></div>
   `;
 
@@ -234,7 +234,7 @@ function renderVerdict(ligne) {
     render();
   });
 
-  renderNiveaux($('#fam-niveaux'), familier, op);
+  renderNiveaux($('#fam-niveaux'), familier, op, auMieux);
 
   if (state.activeAchatId) {
     const achat = state.data.familiersAchats.find((a) => a.id === state.activeAchatId);
@@ -245,7 +245,7 @@ function renderVerdict(ligne) {
 let focusSaisieAnnonce = false;
 
 /** "Jusqu'à quel niveau le monter ?" : tient compte de l'opération en cours s'il y en a une. */
-function renderNiveaux(root, familier, op) {
+function renderNiveaux(root, familier, op, auMieux) {
   const achat = state.data.familiersAchats.find((a) => a.id === state.activeAchatId && a.familierNom === familier.nom);
   const de = achat ? achat.niveauAchat : op.de;
   const cible = achat ? achat.niveauCible : op.a;
@@ -270,11 +270,12 @@ function renderNiveaux(root, familier, op) {
     <strong>Prix d'achat du familier</strong>
     <p class="hint">Le moins cher en vente, sans capacité. Le niveau 0 est souvent le plus intéressant.</p>
     <div class="fam-achat">
-      <label>Niveau <input type="number" id="fam-achat-niveau" min="0" max="99" value="${de}" ${achat ? 'disabled' : ''}></label>
+      <label>Niveau <input type="number" id="fam-achat-niveau" min="0" max="99" value="${de}" ${achat?.familierAchete ? 'disabled' : ''}></label>
       <label>Prix <input type="text" id="fam-achat-prix" value="${prixFamilier}" autocomplete="off"></label>
       <button type="button" class="primary-btn" id="fam-achat-ok">Enregistrer</button>
       ${!achat && enVenteHdv.size > 2 ? `<button type="button" class="fam-lien" id="fam-achat-retirer">Niveau ${de} plus en vente</button>` : ''}
     </div>
+    ${!achat?.familierAchete && auMieux.de !== de ? `<p class="hint">Acheter au niveau ${auMieux.de} à ${formatKamas(auMieux.prixFamilier)} rapporterait ${op.de === de ? `${formatKamas(Math.round(auMieux.benefice - op.benefice))} de ` : ''}plus.<button type="button" class="fam-lien" id="fam-achat-mieux">Choisir le niveau ${auMieux.de}</button></p>` : ''}
   </div>
   <div class="fam-niveaux">
     <strong>Jusqu'à quel niveau le monter ?</strong>
@@ -297,11 +298,19 @@ function renderNiveaux(root, familier, op) {
   </div>`;
 
   const prixAchat = $('#fam-achat-prix', root);
+  const choisirAchat = (niveau) => {
+    upsertById(state.data.familiersFamilierMeta, familier.nom, { niveauAchatChoisi: niveau });
+    if (achat && !achat.familierAchete) {
+      upsertById(state.data.familiersAchats, achat.id, { niveauAchat: niveau, niveauCible: cible > niveau ? cible : op.a });
+    }
+  };
+  $('#fam-achat-mieux', root)?.addEventListener('click', () => { choisirAchat(auMieux.de); scheduleSave(); render(); });
   const enregistrerAchat = () => {
     const niveau = Number($('#fam-achat-niveau', root).value);
     if (!Number.isInteger(niveau) || niveau < 0 || niveau > 99) { alert('Le niveau doit être entre 0 et 99.'); return; }
     const { valeur, erreur } = parsePrix(prixAchat.value);
     if (erreur) { alert(erreur); return; }
+    choisirAchat(niveau);
     enregistrerPrix(niveau, valeur);
   };
   // le prix affiché est celui de l'ancien niveau : le vider évite de l'enregistrer sur le nouveau
