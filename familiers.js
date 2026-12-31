@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261230f';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261231a';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
   choisirPlan, PRIX_CONFIRMES_MIN, avancement, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20261230f';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261230f';
+} from './familiers-domain.mjs?v=20261231a';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261231a';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -148,6 +148,16 @@ function filteredClassement() {
 
 const enVente = (nom) => state.data.familiersVentes.filter((v) => !v.vendu && v.familierNom === nom);
 
+function modifierPrixVente(id) {
+  const vente = state.data.familiersVentes.find((v) => v.id === id);
+  const plancher = Math.ceil(vente.investi / (1 - TAXE));
+  const saisie = prompt(`${vente.familierNom} niveau ${vente.niveau} : nouveau prix de mise en vente ?\n(en dessous de ${formatKamas(plancher)}, tu perds de l'argent)`, String(vente.prixVentePrevu));
+  if (saisie === null) return;
+  const { valeur, erreur } = parsePrix(saisie);
+  if (erreur) { alert(erreur); return; }
+  upsertVente(id, { prixVentePrevu: valeur, prixModifieAt: new Date().toISOString() });
+}
+
 function marquerVendu(id) {
   const vente = state.data.familiersVentes.find((v) => v.id === id);
   const prix = prompt(`${vente.familierNom} niveau ${vente.niveau} : à quel prix l'as-tu vendu ?`, String(vente.prixVentePrevu));
@@ -204,7 +214,7 @@ function renderVerdict(ligne) {
   const enCours = state.data.familiersAchats.find((a) => a.familierNom === familier.nom && a.statut !== 'termine');
 
   panel.innerHTML = `
-    ${ventes.map((v) => `<div class="fam-en-vente"><span>✓ <strong>${escapeHtml(v.familierNom)} niveau ${v.niveau} en vente</strong><br>prévu à ${formatKamas(v.prixVentePrevu)}, depuis le ${new Date(v.createdAt).toLocaleDateString('fr-FR')}</span>
+    ${ventes.map((v) => `<div class="fam-en-vente"><span>✓ <strong>${escapeHtml(v.familierNom)} niveau ${v.niveau} en vente</strong><br>à <button type="button" class="fam-prix-vente" data-prix-vente="${v.id}" title="Modifier le prix de vente">${formatKamas(v.prixVentePrevu)} ✎</button> depuis le ${new Date(v.createdAt).toLocaleDateString('fr-FR')}</span>
       <button type="button" class="primary-btn" data-vendu="${v.id}">Il est vendu</button></div>`).join('')}
     <div class="fam-verdict-title ${verdictClass}">${escapeHtml(familier.nom)} — ${verdictTexte}</div>
     <div class="fam-verdict-sub">
@@ -222,6 +232,7 @@ function renderVerdict(ligne) {
     <div id="fam-guide-root"></div>
   `;
 
+  $$('[data-prix-vente]', panel).forEach((btn) => btn.addEventListener('click', () => modifierPrixVente(btn.dataset.prixVente)));
   $$('[data-vendu]', panel).forEach((btn) => btn.addEventListener('click', () => marquerVendu(btn.dataset.vendu)));
   $('#fam-fav-toggle').addEventListener('click', () => updateFamilierMeta(familier.nom, { favori: !familier.favori }));
   $('#fam-lancer-btn').addEventListener('click', () => {
@@ -827,21 +838,22 @@ function renderVentes() {
   nonVendues.forEach((v) => { compteParFamilier[v.familierNom] = (compteParFamilier[v.familierNom] || 0) + 1; });
 
   $('#fam-ventes-body').innerHTML = ventes.map((v) => {
-    const stale = !v.vendu && now - new Date(v.createdAt).getTime() > SALE_STALE_MS;
+    const stale = !v.vendu && now - new Date(v.prixModifieAt || v.createdAt).getTime() > SALE_STALE_MS;
     const doublon = !v.vendu && compteParFamilier[v.familierNom] > 1;
-    const gain = v.vendu ? v.prixReel * (1 - TAXE) - v.investi : null;
+    const gain = (v.vendu ? v.prixReel : v.prixVentePrevu) * (1 - TAXE) - v.investi;
     return `<tr>
       <td>${escapeHtml(v.familierNom)} ${doublon ? '<span class="badge no-data">2+ non vendus</span>' : ''}</td>
       <td>${v.niveau}</td>
       <td>${formatKamas(v.investi)}</td>
-      <td>${formatKamas(v.prixVentePrevu)}</td>
+      <td>${v.vendu ? formatKamas(v.prixReel) : `<button type="button" class="fam-prix-vente" data-prix-vente="${v.id}" title="Modifier le prix de vente">${formatKamas(v.prixVentePrevu)} ✎</button>`}</td>
       <td>${new Date(v.createdAt).toLocaleDateString('fr-FR')} ${stale ? '<span class="fam-stale">revoir le prix (7j+)</span>' : ''}</td>
       <td>${v.vendu ? 'Vendu' : 'En vente'}</td>
-      <td>${gain != null ? formatKamas(gain) : '—'}</td>
+      <td style="color:${gain >= 0 ? 'var(--rentable)' : 'var(--pas-rentable)'}">${formatKamas(Math.round(gain))}${v.vendu ? '' : ' <span class="hint">prévu</span>'}</td>
       <td>${v.vendu ? '' : `<button type="button" class="secondary-btn fam-vente-vendu" data-id="${v.id}">Il est vendu</button> `}<button type="button" class="cancel-btn fam-vente-suppr" data-id="${v.id}">Suppr.</button></td>
     </tr>`;
   }).join('') || '<tr><td colspan="8" class="empty-state">Aucune vente enregistrée.</td></tr>';
 
+  $$('#fam-ventes-body [data-prix-vente]').forEach((btn) => btn.addEventListener('click', () => modifierPrixVente(btn.dataset.prixVente)));
   $$('.fam-vente-vendu').forEach((btn) => btn.addEventListener('click', () => marquerVendu(btn.dataset.id)));
   $$('.fam-vente-suppr').forEach((btn) => btn.addEventListener('click', () => { if (confirm('Supprimer cette vente ?')) deleteVente(btn.dataset.id); }));
 }
