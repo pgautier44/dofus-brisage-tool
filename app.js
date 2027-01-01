@@ -11,7 +11,7 @@ const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 // blocks saving while stale (see doSaveData()'s comment: that caused its own, worse data
 // loss on 2026-11-12). The actual safety net against a stale tab clobbering data is
 // mergeStateForSave(), not this version check.
-const APP_VERSION = '20261118a';
+const APP_VERSION = '20270102a';
 
 async function isVersionStale() {
   try {
@@ -236,9 +236,13 @@ async function doSaveData() {
   }
 
   const { data: remoteRow, error: fetchError } = await fetchRemoteData();
-  if (!fetchError && remoteRow) {
-    state.data = mergeStateForSave(state.data, remoteRow.data);
+  if (fetchError || !remoteRow) {
+    // Sans la version du serveur, écrire effacerait ce que cet onglet ne connaît pas.
+    console.error('Impossible de relire les données avant de sauvegarder', fetchError);
+    showAlert("Erreur : impossible d'enregistrer les données sur le serveur. Vérifie ta connexion internet — ce changement n'a pas été sauvegardé.");
+    return;
   }
+  state.data = mergeStateForSave(state.data, remoteRow.data);
 
   const { error } = await supabaseClient
     .from('app_state')
@@ -1699,7 +1703,11 @@ function stableStringify(value) {
 function checkLocalMirror() {
   const mirror = readLocalMirror();
   if (!mirror || !mirror.data) return;
-  if (stableStringify(mirror.data) === stableStringify(state.data)) return;
+  // La copie contient aussi les données de la page "Up de familiers" (même ligne Supabase),
+  // que loadData() ne relit pas : ne comparer que ce que cet outil charge, sinon le bandeau
+  // revient à chaque rechargement.
+  const mirrorConnu = Object.fromEntries(Object.keys(state.data).filter((k) => k in mirror.data).map((k) => [k, mirror.data[k]]));
+  if (stableStringify(mirrorConnu) === stableStringify(state.data)) return;
 
   const dateEl = document.getElementById('local-mirror-date');
   if (dateEl) {

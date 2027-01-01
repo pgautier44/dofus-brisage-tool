@@ -93,8 +93,13 @@ function mergeStateForSave(localData, remoteData) {
  *  préservées via la fusion générique avec ce qui est actuellement sur le serveur. */
 export async function saveFamiliersData(supabaseClient, localFamiliersData) {
   const { data: remoteRow, error: fetchError } = await fetchRemoteRow(supabaseClient);
-  const remote = !fetchError && remoteRow ? remoteRow.data : {};
-  const merged = mergeStateForSave(localFamiliersData, remote);
+  if (fetchError || !remoteRow) {
+    // Ce module ne connaît que ses clés : écrire sans la version du serveur effacerait
+    // toutes les données de l'outil principal.
+    console.error('Impossible de relire les données avant de sauvegarder', fetchError);
+    return { ok: false };
+  }
+  const merged = mergeStateForSave(localFamiliersData, remoteRow.data);
   const { error } = await supabaseClient
     .from('app_state')
     .update({ data: merged, updated_at: new Date().toISOString() })
