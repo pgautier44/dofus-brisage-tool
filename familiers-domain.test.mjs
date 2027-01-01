@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { operations } from './familiers-calc.mjs';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT, choisirPlan, avancement, PRIX_CONFIRMES_MIN, GRATUIT } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT, choisirPlan, avancement, PRIX_CONFIRMES_MIN, GRATUIT, conseiller } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -245,7 +245,7 @@ describe('comparerNiveaux', () => {
   test('le classement vise le même niveau que la comparaison', () => {
     const f = familier({ 85: 4700000, 83: 5000000, 71: 3900000 });
     const [ligne] = classement([f], pretes, catalogue.xpNiveaux);
-    assert.equal(ligne.operation.a, comparer({ 85: 4700000, 83: 5000000, 71: 3900000 }).meilleur.niveau);
+    assert.equal(ligne.operation.a, comparer({ 85: 4700000, 83: 5000000, 71: 3900000 }).conseille.niveau);
   });
 
   test("s'arrêter à prixArret donne le même meilleur niveau que tout saisir", () => {
@@ -469,5 +469,40 @@ describe('familier gagné', () => {
     const [ligne] = classement(familiers, pretes, catalogue.xpNiveaux);
     assert.deepEqual([ligne.operation.de, ligne.operation.a], [20, 80]);
     assert.equal(ligne.operation.investi, ligne.operation.plan.cout + GRATUIT);
+  });
+});
+
+describe('conseiller', () => {
+  const o = (niveau, familier, nourriture, benefice) => ({ niveau, investi: familier + nourriture, benefice, rentable: benefice / (familier + nourriture) >= 0.1 });
+
+  test('Nomoon : le 80, pas le 100 qui bloque 4,3 millions de plus', () => {
+    const options = [[100, 5200660, 2245378], [90, 2103400, 836598], [80, 854770, 811228], [72, 408100, 257318], [69, 308790, 279208], [60, 132390, 259608], [51, 55830, 167608], [40, 18320, 128678], [39, 18320, 69878], [29, 8720, 69678]];
+    assert.equal(conseiller(options.map(([n, c, b]) => o(n, 1, c, b))).niveau, 80);
+  });
+
+  test('Bouftor : 71, et Kokulte : 91', () => {
+    const bouftor = [[85, 1564520, 1522479], [84, 1395120, 1054879], [71, 379480, 1874519], [34, 9540, 480459]];
+    assert.equal(conseiller(bouftor.map(([n, c, b]) => o(n, 490000, c, b))).niveau, 71);
+    const kokulte = [[100, 7193000, -809961], [95, 3556000, 1848999], [91, 2227646, 1511353], [87, 1492418, 972581], [80, 727144, 601055], [77, 523610, 667389], [67, 109268, 535871]];
+    assert.equal(conseiller(kokulte.map(([n, c, b]) => o(n, 1455000, c, b))).niveau, 91);
+  });
+
+  test('se méfie des prix du catalogue jamais vérifiés', () => {
+    const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
+    const annonces = [[0, GRATUIT], [60, 400000], [69, 600000], [72, 679000], [80, 1700000], [90, 3000000], [100, 7598000]].map(([niveau, prix]) => ({ niveau, prix }));
+    const conseil = (overrides) => {
+      const toutes = allEffectiveResources(catalogue.ressources, overrides);
+      return comparerNiveaux({ annonces }, 0, calcReadyResources(toutes), catalogue.xpNiveaux, new Map(toutes.map((r) => [r.nom, r]))).conseille;
+    };
+    assert.equal(conseil([]).niveau, 80);
+    const verifies = catalogue.ressources.filter((r) => r.prixLot > 0).map((r) => ({ id: r.nom, confirmedAt: '2026-12-01T00:00:00Z' }));
+    assert.equal(conseil(verifies).niveau, 100);
+    assert.equal(conseil(verifies).surcout, 0);
+    const [ligne] = classement([{ nom: 'Nomoon', annonces, niveauAchatChoisi: 0 }], calcReadyResources(allEffectiveResources(catalogue.ressources, [])), catalogue.xpNiveaux);
+    assert.deepEqual([ligne.operation.de, ligne.operation.a, ligne.auMieux.de], [0, 80, 0]);
+  });
+
+  test('rien à conseiller si rien n\'est rentable', () => {
+    assert.equal(conseiller([o(100, 1000000, 1000000, 50000), o(80, 1000000, 500000, -10)]), null);
   });
 });

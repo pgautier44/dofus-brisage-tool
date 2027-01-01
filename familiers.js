@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20270101a';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20270101b';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
   choisirPlan, PRIX_CONFIRMES_MIN, avancement, comparerNiveaux, parseAnnonce, GRATUIT, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20270101a';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20270101a';
+} from './familiers-domain.mjs?v=20270101b';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20270101b';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -311,7 +311,7 @@ function renderNiveaux(root, familier, op, auMieux) {
   const achat = state.data.familiersAchats.find((a) => a.id === state.activeAchatId && a.familierNom === familier.nom);
   const de = achat ? achat.niveauAchat : op.de;
   const cible = achat ? achat.niveauCible : op.a;
-  const { lignes, meilleur, prixArret, termine, prixFamilier } = comparerNiveaux(familier, de, calcRes(), xpNiveaux(), new Map(allRes().map((r) => [r.nom, r])), achat);
+  const { lignes, meilleur, conseille, prixArret, termine, prixFamilier } = comparerNiveaux(familier, de, calcRes(), xpNiveaux(), new Map(allRes().map((r) => [r.nom, r])), achat);
   if (!lignes.length) return;
 
   const enregistrerPrix = (niveau, prix) => {
@@ -321,7 +321,7 @@ function renderNiveaux(root, familier, op, auMieux) {
   };
 
   let verdict = 'Aucun niveau rentable pour le moment';
-  if (meilleur?.rentable) verdict = `Meilleur niveau : ${meilleur.niveau}, bénéfice ${formatKamas(meilleur.benefice)}`;
+  if (conseille) verdict = `Niveau conseillé : ${conseille.niveau}, bénéfice ${formatKamas(conseille.benefice)}`;
   else if (meilleur?.benefice > 0) verdict = `Meilleur niveau : ${meilleur.niveau}, mais trop juste (bénéfice ${formatKamas(meilleur.benefice)})`;
 
   const enVenteHdv = new Set(familier.annonces.filter((a) => a.niveau != null && a.prix > 0).map((a) => a.niveau));
@@ -346,12 +346,14 @@ function renderNiveaux(root, familier, op, auMieux) {
     </div>
     <div class="fam-bilan ${meilleur?.rentable ? 'fam-bilan-ok' : ''}">
       <strong>${verdict}</strong>
+      ${conseille && meilleur !== conseille ? `<div>Le ${meilleur.niveau} rapporterait ${formatKamas(Math.round(meilleur.benefice - conseille.benefice))} de plus, mais il faudrait avancer ${formatKamas(Math.round(meilleur.investi - conseille.investi))} de plus.</div>` : ''}
+      ${conseille?.surcout > 0 ? '<div>⚠️ Nourriture estimée avec des prix jamais vérifiés : elle coûtera sans doute plus cher.</div>' : ''}
       <div>${termine ? '✓ Tu peux arrêter : les niveaux en dessous ne feront pas mieux.' : `Continue jusqu'à une annonce à ${formatKamas(prixArret)} ou moins.`}</div>
     </div>
     ${lignes.map((l) => `<div class="fam-niveau-ligne ${l.niveau === cible ? 'fam-niveau-cible' : ''}">
       <span class="fam-niveau-nom">Niv. ${l.niveau}</span>
       <span class="fam-niveau-prix">${formatKamas(l.prix)}</span>
-      <span class="fam-niveau-resultat">${l.battuPar != null ? `ignoré : le ${l.battuPar} est moins cher` : l.benefice == null ? 'pas assez de ressources connues' : `<strong>${formatKamas(l.benefice)}</strong> de bénéfice <span class="hint">(nourriture ${formatKamas(Math.round(l.nourriture))})</span>`}${l === meilleur && l.benefice > 0 ? ' <span class="badge fam-badge-achete">le meilleur</span>' : ''}</span>
+      <span class="fam-niveau-resultat">${l.battuPar != null ? `ignoré : le ${l.battuPar} est moins cher` : l.benefice == null ? 'pas assez de ressources connues' : `<strong>${formatKamas(l.benefice)}</strong> de bénéfice <span class="hint">(nourriture ${formatKamas(Math.round(l.nourriture))})</span>`}${l === conseille ? ' <span class="badge fam-badge-achete">conseillé</span>' : l === meilleur && l.benefice > 0 ? ' <span class="badge fam-badge-deja-pris">plus gros bénéfice</span>' : ''}</span>
       ${l.niveau === cible ? '<span class="hint">visé</span>' : achat && l.benefice != null ? `<button type="button" class="secondary-btn" data-viser="${l.niveau}">Viser</button>` : ''}
       <button type="button" class="fam-lien" data-retirer="${l.niveau}" title="Plus en vente" aria-label="Retirer le niveau ${l.niveau}">✕</button>
     </div>`).join('')}

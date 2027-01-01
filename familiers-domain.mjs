@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20270101a';
+import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20270101b';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
@@ -100,6 +100,7 @@ export function allEffectiveResources(catalogueRessources, overrides, now = Date
       nom: r.nom, type: r.type, niveau: r.niveau, monstre: r.monstre,
       xp, lot, prixLot, datePrix, stock, indisponible,
       confirmed: isFresh(confirmedAt, EXPIRY_MS, now),
+      dejaVerifie: confirmedAt != null,
       needsReconfirm: prixLot != null && !isFresh(confirmedAt, EXPIRY_MS, now),
       coutXp: xp > 0 && lot > 0 && prixLot > 0 ? coutXp({ prixLot, lot, xp }) : null,
     };
@@ -200,6 +201,29 @@ export function parseCollage(texte, familiersConnus) {
 
 // ---------- Classement ----------
 
+export const RENDEMENT_MIN = 0.40; // gain minimum par kama avancé en plus pour conseiller de monter plus haut
+
+export const MARGE_PRIX_CATALOGUE = 0.30; // les prix du catalogue jamais vérifiés sont souvent trop bas
+
+/** Dépassement probable du coût d'un plan, pour sa part basée sur des prix jamais vérifiés. */
+export function surcoutProbable(plan) {
+  return plan.lignes.filter((l) => !l.ressource.dejaVerifie).reduce((t, l) => t + l.cout, 0) * MARGE_PRIX_CATALOGUE;
+}
+
+/** Niveau conseillé : on part du moins cher à financer, et on ne monte plus haut que si chaque kama
+ *  avancé en plus rapporte assez. Évite de bloquer des millions pour un petit gain supplémentaire. */
+export function conseiller(options) {
+  const investi = (o) => o.investi + (o.surcout || 0);
+  const benefice = (o) => o.benefice - (o.surcout || 0);
+  return options.filter((o) => o.benefice != null && o.rentable)
+    .sort((a, b) => investi(a) - investi(b) || benefice(b) - benefice(a))
+    .reduce((choix, o) => {
+      if (!choix) return o;
+      const gain = benefice(o) - benefice(choix);
+      return gain > 0 && gain >= RENDEMENT_MIN * (investi(o) - investi(choix)) ? o : choix;
+    }, null);
+}
+
 /** Retire les annonces au moins aussi chères qu'un niveau supérieur : personne n'achète un 83
  *  quand un 85 coûte le même prix ou moins, donc elles n'indiquent pas un prix de vente. Le niveau le plus bas est toujours gardé :
  *  il ne sert qu'à l'achat, et sans lui un prix mal tapé ferait disparaître le familier. */
@@ -215,10 +239,15 @@ export function classement(familiers, ressources, xpNiveaux, now = Date.now()) {
   for (const familier of familiers) {
     // Toutes les opérations (pas seulement celles qui achètent au niveau 0) : il n'y a pas
     // toujours un exemplaire en vente exactement au niveau 0 sur l'HDV.
-    const ops = operations(sansAnnoncesInutiles(familier), ressources, xpNiveaux);
-    const auMieux = ops.sort((a, b) => b.benefice - a.benefice)[0];
+    const ops = operations(sansAnnoncesInutiles(familier), ressources, xpNiveaux).map((o) => ({ ...o, surcout: surcoutProbable(o.plan) }));
+    ops.sort((a, b) => b.benefice - a.benefice);
+    const parAchat = [...new Set(ops.map((o) => o.de))].map((de) => {
+      const depuis = ops.filter((o) => o.de === de);
+      return conseiller(depuis) || depuis[0];
+    }).sort((a, b) => b.benefice - a.benefice);
+    const auMieux = conseiller(parAchat) || parAchat[0];
     if (!auMieux) continue;
-    const best = ops.find((o) => o.de === familier.niveauAchatChoisi) || auMieux;
+    const best = parAchat.find((o) => o.de === familier.niveauAchatChoisi) || auMieux;
     const prix100 = familier.annonces.find((a) => a.niveau === 100)?.prix ?? null;
     const incertain = familier.prixMoyen != null && prix100 != null && prix100 > familier.prixMoyen * 1.2;
     const dateRef = familier.annonces.find((a) => a.niveau === 100)?.dateObtenue || familier.releveLe;
@@ -304,11 +333,11 @@ export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, a
     const concurrent = annonces.filter((a) => a.niveau > niveau && a.prix <= prix).sort((a, b) => a.prix - b.prix)[0] || null;
     const investi = prixFamilier + nourriture;
     const benefice = plan.complet && !concurrent ? (prix - 1) * (1 - TAXE) - investi : null;
-    return { niveau, prix, nourriture, investi, benefice, rentable: benefice != null && benefice / investi >= MARGE_MIN, battuPar: concurrent?.niveau ?? null };
+    return { niveau, prix, nourriture, investi, benefice, surcout: surcoutProbable(plan), rentable: benefice != null && benefice / investi >= MARGE_MIN, battuPar: concurrent?.niveau ?? null };
   });
   const meilleur = lignes.filter((l) => l.benefice != null).sort((a, b) => b.benefice - a.benefice)[0] || null;
   const prixArret = Math.floor((Math.max(0, meilleur?.benefice ?? 0) + prixFamilier) / (1 - TAXE)) + 1;
-  return { lignes, meilleur, prixArret, prixFamilier, termine: lignes.some((l) => l.prix <= prixArret) };
+  return { lignes, meilleur, conseille: conseiller(lignes), prixArret, prixFamilier, termine: lignes.some((l) => l.prix <= prixArret) };
 }
 
 /** Quantités achetées pour une opération, lignes cochées et achats partiels confondus. */
