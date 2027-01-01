@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20270101b';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20270101c';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
   choisirPlan, PRIX_CONFIRMES_MIN, avancement, comparerNiveaux, parseAnnonce, GRATUIT, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20270101b';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20270101b';
+} from './familiers-domain.mjs?v=20270101c';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20270101c';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -478,14 +478,6 @@ function renderReserve(root, achat, entries, acquis, besoinTotal) {
   };
   $('#fam-reserve-ajouter', root).addEventListener('click', ajouter);
   $('#fam-reserve-qte', root).addEventListener('keydown', (e) => { if (e.key === 'Enter') ajouter(); });
-  $$('[data-prix]', root).forEach((btn) => btn.addEventListener('click', () => {
-    const r = resByNom.get(btn.dataset.prix);
-    const saisie = prompt(`Prix du lot de ${r.lot} "${r.nom}" ?`, String(r.prixLot));
-    if (saisie === null) return;
-    const { valeur: prixLot, erreur } = parsePrix(saisie);
-    if (erreur) { alert(erreur); return; }
-    updateRes(r.nom, { prixLot, lot: LOT, confirmedAt: new Date().toISOString() });
-  }));
   $$('[data-oter]', root).forEach((btn) => btn.addEventListener('click', () => {
     upsertAchat(achat.id, { acquisPartiel: Object.fromEntries(Object.entries(achat.acquisPartiel).filter(([nom]) => nom !== btn.dataset.oter)) });
   }));
@@ -499,13 +491,22 @@ function renderReserve(root, achat, entries, acquis, besoinTotal) {
   }));
 }
 
+function corrigerPrix(r) {
+  const saisie = prompt(`Prix des ${r.lot} "${r.nom}" ?`, String(r.prixLot));
+  if (saisie === null) return;
+  const { valeur, erreur } = parsePrix(saisie);
+  if (erreur) { alert(erreur); return; }
+  updateRes(r.nom, { prixLot: valeur, lot: LOT, confirmedAt: new Date().toISOString() });
+}
+
 let focusCandidat = false;
 
 /** Les prix qu'il reste à vérifier, tous affichés d'un coup pour savoir combien il en reste. */
 function renderCandidats(root, choix, plan) {
   if (!choix.candidats.length) return;
   const plusCher = choix.possible ? Math.max(...plan.lignes.filter((l) => !l.achetee).map((l) => l.ressource.coutXp)) : null;
-  root.innerHTML = `<div class="fam-candidats"><strong>Prix à saisir (${choix.candidats.length})</strong>
+  root.innerHTML = `<div class="fam-candidats"><strong>Prix à saisir : ${choix.candidats.length}</strong>
+    <p class="hint">Regarde le prix des ${LOT} à l'HDV, corrige-le si besoin, puis Entrée. Ce ne sont pas encore des achats : l'outil choisira ensuite les moins chères.</p>
     ${choix.candidats.map((r) => `<div class="fam-candidat" data-nom="${escapeHtml(r.nom)}">
       <span class="fam-candidat-nom">${escapeHtml(r.nom)}</span>
       <label>Prix des ${LOT} <input type="text" value="${r.prixLot}" autocomplete="off"></label>
@@ -572,7 +573,6 @@ function renderGuide(root, achat, familier) {
 
   const etat = avancement(besoinTotal, acquis, plan.lignes, resByNom);
   const totalXp = Math.round(acquis) + plan.lignes.reduce((t, l) => t + Math.floor(l.quantite * l.ressource.xp), 0);
-  const prixRestants = Math.max(1, PRIX_CONFIRMES_MIN - choix.nbConfirmes);
   const pct = (xp) => (besoinTotal > 0 ? (xp / besoinTotal) * 100 : 100).toFixed(1);
 
   root.innerHTML = `<div class="fam-guide-section">
@@ -583,18 +583,20 @@ function renderGuide(root, achat, familier) {
       <div class="fam-barre"><span class="fam-barre-possede" style="width:${pct(etat.possede)}%"></span><span class="fam-barre-confirme" style="width:${pct(etat.confirme)}%"></span></div>
       <table class="fam-bilan-xp"><tbody>
         <tr class="fait"><td>✓ Ce que j'ai déjà</td><td>${formatKamas(Math.round(acquis))} XP</td><td></td></tr>
-        ${plan.lignes.map((l) => {
+        ${plan.lignes.filter((l) => choix.arrete || l.achetee).map((l) => {
           const ok = l.achetee || resByNom.get(l.ressource.nom)?.confirmed;
           return `<tr class="${l.achetee ? 'fait' : ''}"><td>${l.achetee ? '✓ Acheté :' : '+ À acheter :'} ${l.quantite} ${escapeHtml(l.ressource.nom)}</td><td>${formatKamas(Math.floor(l.quantite * l.ressource.xp))} XP</td><td>${l.achetee ? '' : `${ok ? '' : '≈ '}${formatKamas(l.cout)} kamas`}</td></tr>`;
         }).join('')}
-        <tr class="total"><td>= Total</td><td>${formatKamas(totalXp)} / ${formatKamas(besoinTotal)} XP</td><td>${etat.resteAPayer > 0 ? `${formatKamas(etat.resteAPayer)} kamas` : ''}</td></tr>
+        ${choix.arrete
+    ? `<tr class="total"><td>= Total</td><td>${formatKamas(totalXp)} / ${formatKamas(besoinTotal)} XP</td><td>${etat.resteAPayer > 0 ? `${formatKamas(etat.resteAPayer)} kamas` : ''}</td></tr>`
+    : `<tr class="total"><td>Il manque</td><td>${formatKamas(etat.manque)} XP</td><td>≈ ${formatKamas(etat.resteAPayer)} kamas</td></tr>`}
       </tbody></table>
       ${choix.arrete ? `<div class="fam-etat fam-etat-ok">✓ <strong>Saisie terminée</strong> : ${etat.resteAPayer > 0 ? `c'est le moins cher parmi les ${choix.nbConfirmes} prix comparés, tu peux acheter.` : 'tu as toute la nourriture.'}</div>
       ${choix.gainMax > 0 && etat.resteAPayer > 0 ? `<div class="hint">Facultatif : comparer d'autres prix ferait économiser ${formatKamas(Math.round(choix.gainMax))} kamas au mieux. <button type="button" class="fam-lien" data-chercher="oui">Comparer d'autres prix</button></div>` : ''}`
-    : `<div class="fam-etat">✏️ <strong>${choix.nbConfirmes} prix comparés sur ${Math.max(PRIX_CONFIRMES_MIN, choix.nbConfirmes + 1)}</strong> : encore ${prixRestants} à saisir ci-dessous.${choix.possible ? ` <button type="button" class="secondary-btn" data-chercher="non">J'arrête là, j'achète ce tableau</button>` : ''}</div>`}
+    : `<div class="fam-etat">✏️ <strong>${choix.nbConfirmes} prix comparés sur ${Math.max(PRIX_CONFIRMES_MIN, choix.nbConfirmes + choix.candidats.length)}</strong> : il en reste ${choix.candidats.length} à saisir juste en dessous.${choix.possible ? ` <button type="button" class="secondary-btn" data-chercher="non">J'arrête là (${formatKamas(etat.resteAPayer)} kamas avec ces prix)</button>` : ''}</div>`}
       ${choix.nbConfirmes ? `<details class="fam-compares"><summary>Voir les ${choix.nbConfirmes} prix comparés</summary>
         <table class="fam-bilan-xp"><thead><tr><th>Du moins cher au plus cher</th><th>Prix des ${LOT}</th><th>Pour 1 000 XP</th></tr></thead><tbody>
-        ${[...choix.confirmes].sort((a, b) => a.coutXp - b.coutXp).map((r) => `<tr class="${plan.lignes.some((l) => l.ressource.nom === r.nom) ? 'fait' : ''}"><td>${escapeHtml(r.nom)}</td><td>${formatKamas(r.prixLot)}</td><td>${formatKamas(Math.round(r.coutXp * 1000))}</td></tr>`).join('')}
+        ${[...choix.confirmes].sort((a, b) => a.coutXp - b.coutXp).map((r) => `<tr class="${plan.lignes.some((l) => l.ressource.nom === r.nom) ? 'fait' : ''}"><td>${escapeHtml(r.nom)}</td><td><button type="button" class="fam-lien" data-prix="${escapeHtml(r.nom)}" title="Corriger ce prix">${formatKamas(r.prixLot)} ✎</button></td><td>${formatKamas(Math.round(r.coutXp * 1000))}</td></tr>`).join('')}
         </tbody></table></details>` : ''}
     </div>
     <div id="fam-candidats"></div>
@@ -607,9 +609,10 @@ function renderGuide(root, achat, familier) {
   renderReserve($('#fam-reserve', root), achat, dejaAcheteEntries, acquis, besoinTotal);
 
   renderCandidats($('#fam-candidats', root), choix, plan);
+  $$('[data-prix]', root).forEach((btn) => btn.addEventListener('click', () => corrigerPrix(resByNom.get(btn.dataset.prix))));
 
   const lignesRoot = $('#fam-guide-lignes', root);
-  plan.lignes.forEach((ligne) => {
+  plan.lignes.filter((l) => choix.arrete || l.achetee).forEach((ligne) => {
     const r = resByNom.get(ligne.ressource.nom);
     const maxLot = op ? prixMaxLot(op.prixMaxParXp, r.xp, r.lot) : null;
     const dejaAchete = (achat.acquisPartiel || {})[r.nom] || 0;

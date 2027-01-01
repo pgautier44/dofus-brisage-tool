@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20270101b';
+import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20270101c';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
@@ -418,18 +418,18 @@ export function choisirPlan({ besoin, ressources, achetes, resByNom, benefice, c
   const gainMax = Math.max(0, sur.cout - ideal.cout);
   const nbConfirmes = confirmes.length;
 
-  const dansPlan = new Set(plan.lignes.map((l) => l.ressource.nom));
+  const requis = new Set(plan.lignes.filter((l) => !l.achetee && !l.ressource.confirmed).map((l) => l.ressource.nom));
   const aVerifier = ressources
-    .filter((r) => !r.confirmed && r.prixLot > 0 && !r.indisponible && !dansPlan.has(r.nom))
-    .filter((r) => 100 * r.lot * r.xp >= besoin * 0.03) // sinon trop de clics pour trop peu d'XP
+    .filter((r) => !r.confirmed && r.prixLot > 0 && !r.indisponible && !achetes[r.nom])
+    .filter((r) => requis.has(r.nom) || 100 * r.lot * r.xp >= besoin * 0.03) // sinon trop de clics pour trop peu d'XP
     .sort((a, b) => coutXp(a) - coutXp(b));
-  const dejaDemandes = plan.lignes.filter((l) => !l.achetee && !l.ressource.confirmed).length;
 
   const toutAchete = plan.complet && plan.lignes.every((l) => l.achetee);
   const suffisant = nbConfirmes >= PRIX_CONFIRMES_MIN && gainMax <= ECART_NEGLIGEABLE * Math.max(0, benefice);
   const arrete = toutAchete || (possible && (chercher === false || aVerifier.length === 0 || (chercher !== true && suffisant)));
-  const manquants = Math.max(PRIX_CONFIRMES_MIN - nbConfirmes - dejaDemandes, possible ? 1 : 0);
-  return { plan, arrete, possible, gainMax, retenues, confirmes, nbConfirmes, candidats: arrete ? [] : aVerifier.slice(0, manquants) };
+  const manquants = Math.max(1, PRIX_CONFIRMES_MIN - nbConfirmes, requis.size);
+  const choisis = new Set([...requis, ...aVerifier.map((r) => r.nom).filter((nom) => !requis.has(nom))].slice(0, manquants));
+  return { plan, arrete, possible, gainMax, retenues, confirmes, nbConfirmes, candidats: arrete ? [] : aVerifier.filter((r) => choisis.has(r.nom)) };
 }
 
 /** Où en est la nourriture : XP possédée, XP dont le prix est confirmé, et ce qu'il reste à payer. */

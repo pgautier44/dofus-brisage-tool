@@ -382,7 +382,7 @@ describe('choisirPlan', () => {
       const ressources = calcReadyResources(allEffectiveResources(catalogue.ressources, overrides));
       const resByNom = new Map(ressources.map((r) => [r.nom, r]));
       const res = choisirPlan({ besoin, ressources, achetes: {}, resByNom, benefice });
-      const r = res.arrete ? null : [...res.plan.lignes.map((l) => l.ressource).filter((x) => !x.confirmed), ...res.candidats][0];
+      const [r] = res.candidats;
       if (!r) return { saisies, ...res };
       overrides.push({ id: r.nom, lot: LOT, prixLot: Math.round(r.prixLot * (1.2 + 0.8 * alea())), confirmedAt: new Date().toISOString() });
       assert.ok(saisies < 70);
@@ -423,7 +423,9 @@ describe('choisirPlan', () => {
     assert.ok(avec(6).plan.lignes.every((l) => l.ressource.confirmed));
     assert.equal(avec(10).arrete, true);
     assert.deepEqual(avec(10).candidats, []);
-    assert.equal(avec(0).plan.lignes.length + avec(0).candidats.length, 10);
+    const debut = avec(0);
+    assert.equal(debut.candidats.length, 10);
+    assert.ok(debut.plan.lignes.every((l) => debut.candidats.some((c) => c.nom === l.ressource.nom)));
   });
 
   test('rien à demander quand toute la nourriture est déjà là', () => {
