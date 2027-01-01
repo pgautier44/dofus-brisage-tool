@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { operations } from './familiers-calc.mjs';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT, choisirPlan, avancement, PRIX_CONFIRMES_MIN } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT, choisirPlan, avancement, PRIX_CONFIRMES_MIN, GRATUIT } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -454,5 +454,20 @@ describe('avancement', () => {
   test('ne dépasse jamais le besoin', () => {
     const r = avancement(1000, 5000, [], resByNom);
     assert.deepEqual([r.possede, r.manque, r.resteAPayer], [1000, 0, 0]);
+  });
+});
+
+describe('familier gagné', () => {
+  test('entre dans le classement sans coût d\'achat, même sans prix dans le catalogue', () => {
+    const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
+    const pretes = calcReadyResources(allEffectiveResources(catalogue.ressources, []));
+    const nomoon = catalogue.familiers.filter((f) => f.nom === 'Nomoon');
+    assert.deepEqual(classement(effectiveFamiliers(nomoon, [], []), pretes, catalogue.xpNiveaux), []);
+    const familiers = effectiveFamiliers(nomoon, [
+      { id: 'a', familierNom: 'Nomoon', niveau: 20, prix: GRATUIT }, { id: 'b', familierNom: 'Nomoon', niveau: 80, prix: 3000000 },
+    ], [{ id: 'Nomoon', niveauAchatChoisi: 20 }]);
+    const [ligne] = classement(familiers, pretes, catalogue.xpNiveaux);
+    assert.deepEqual([ligne.operation.de, ligne.operation.a], [20, 80]);
+    assert.equal(ligne.operation.investi, ligne.operation.plan.cout + GRATUIT);
   });
 });

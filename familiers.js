@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20261231a';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20270101a';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
-  choisirPlan, PRIX_CONFIRMES_MIN, avancement, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20261231a';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20261231a';
+  choisirPlan, PRIX_CONFIRMES_MIN, avancement, comparerNiveaux, parseAnnonce, GRATUIT, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
+} from './familiers-domain.mjs?v=20270101a';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20270101a';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -146,6 +146,57 @@ function filteredClassement() {
   return lignes;
 }
 
+const prixAchatTexte = (prix) => (prix === GRATUIT ? 'gratuit' : formatKamas(prix));
+const margeTexte = (marge) => (marge > 10 ? 'plus de 1 000 %' : `${(marge * 100).toFixed(1)}%`);
+
+/** Enregistre un prix à un niveau, sans rafraîchir l'écran. */
+function poserPrix(familier, niveau, prix) {
+  const existantes = familier.annonces.filter((a) => a.niveau === niveau);
+  const ids = existantes.length ? existantes.map((a) => a.id) : [uid()];
+  ids.forEach((id) => upsertById(state.data.familiersAnnonceOverrides, id, { niveau, prix }, { familierNom: familier.nom }));
+}
+
+$('#fam-ajouter-btn').addEventListener('click', () => {
+  showModal(`
+    <h3>Ajouter un familier</h3>
+    <label>Familier <input type="text" id="fam-a-nom" list="fam-a-noms" autocomplete="off"></label>
+    <datalist id="fam-a-noms">${allFam().map((f) => `<option value="${escapeHtml(f.nom)}">`).join('')}</datalist>
+    <label>Son niveau actuel <input type="number" id="fam-a-niveau" value="0" min="0" max="99"></label>
+    <label>Prix d'achat (0 si tu l'as gagné) <input type="text" id="fam-a-prix" value="0" autocomplete="off"></label>
+    <label>Annonces HDV de niveau supérieur, sans capacité, une par ligne (niveau, espace, prix)
+      <textarea id="fam-a-annonces" rows="5" placeholder="100 8M&#10;85 3,6M&#10;71 2800000"></textarea></label>
+    <div class="modal-actions">
+      <button type="button" class="cancel-btn" id="fam-a-annuler">Annuler</button>
+      <button type="button" class="primary-btn" id="fam-a-valider">Ajouter</button>
+    </div>`);
+  $('#fam-a-nom').focus();
+  $('#fam-a-annuler').addEventListener('click', closeModal);
+  $('#fam-a-valider').addEventListener('click', () => {
+    const familier = allFam().find((f) => normalizeNom(f.nom) === normalizeNom($('#fam-a-nom').value));
+    if (!familier) { alert('Familier inconnu : choisis-le dans la liste proposée.'); return; }
+    const niveau = Number($('#fam-a-niveau').value);
+    if (!Number.isInteger(niveau) || niveau < 0 || niveau > 99) { alert('Le niveau doit être entre 0 et 99.'); return; }
+    const achat = parsePrix($('#fam-a-prix').value);
+    if (achat.erreur) { alert(achat.erreur); return; }
+    const annonces = $('#fam-a-annonces').value.split('\n').filter((t) => t.trim()).map(parseAnnonce);
+    const erreur = annonces.find((a) => a.erreur)?.erreur;
+    if (erreur) { alert(erreur); return; }
+    if (!annonces.some((a) => a.niveau > niveau && a.prix > 0)) { alert(`Ajoute au moins une annonce au-dessus du niveau ${niveau}, pour savoir à combien il peut se vendre.`); return; }
+    annonces.filter((a) => a.niveau > niveau).forEach((a) => poserPrix(allFam().find((f) => f.nom === familier.nom), a.niveau, a.prix));
+    poserPrix(familier, niveau, achat.valeur || GRATUIT);
+    upsertById(state.data.familiersFamilierMeta, familier.nom, { niveauAchatChoisi: niveau });
+    Object.assign(state.filters, { search: '', bonus: '', type: '', budget: null, favoris: false });
+    ['#fam-search', '#fam-filter-bonus', '#fam-filter-type', '#fam-filter-budget'].forEach((sel) => { $(sel).value = ''; });
+    $('#fam-filter-favoris').checked = false;
+    state.selectedFamilierNom = familier.nom;
+    state.activeAchatId = null;
+    saveUiState();
+    scheduleSave();
+    closeModal();
+    render();
+  });
+});
+
 const enVente = (nom) => state.data.familiersVentes.filter((v) => !v.vendu && v.familierNom === nom);
 
 function modifierPrixVente(id) {
@@ -186,7 +237,7 @@ function renderClassement() {
       <tr class="fam-row ${l.familier.nom === state.selectedFamilierNom ? 'active' : ''} ${l.incertain ? 'fam-row-incertain' : ''}" data-nom="${escapeHtml(l.familier.nom)}">
         <td>${l.familier.favori ? '⭐ ' : ''}${escapeHtml(l.familier.nom)}${l.incertain ? ' <span class="badge no-data">incertain</span>' : ''}${enVente(l.familier.nom).length ? ' <span class="badge fam-badge-achete">en vente</span>' : ''}</td>
         <td style="text-align:right; color:${l.operation.benefice >= 0 ? 'var(--rentable)' : 'var(--pas-rentable)'}">${formatKamas(l.operation.benefice)}</td>
-        <td style="text-align:right">${(l.operation.marge * 100).toFixed(0)}%</td>
+        <td style="text-align:right">${l.operation.marge > 10 ? '> 1 000' : (l.operation.marge * 100).toFixed(0)}%</td>
       </tr>`).join('')}</tbody></table>`;
     $$('.fam-row', list).forEach((row) => row.addEventListener('click', () => {
       if (row.dataset.nom === state.selectedFamilierNom) return; // déjà sélectionné, ne ferme pas le guide ouvert
@@ -223,10 +274,10 @@ function renderVerdict(ligne) {
       ${aRevérifier ? '<span class="fam-stale">⏱ prix à revérifier (plus de 3 jours)</span>' : ''}
       <span class="fam-favori-star" id="fam-fav-toggle" title="Favori">${familier.favori ? '⭐' : '☆'}</span>
     </div>
-    <p><strong>Bénéfice net : ${formatKamas(op.benefice)}</strong> (marge ${(op.marge * 100).toFixed(1)}%)</p>
-    <p class="hint">Investi : ${formatKamas(op.investi)} (familier ${formatKamas(op.prixFamilier)} + nourriture ${formatKamas(op.plan.cout)})<br>
+    <p><strong>Bénéfice net : ${formatKamas(op.benefice)}</strong> (marge ${margeTexte(op.marge)})</p>
+    <p class="hint">Investi : ${formatKamas(op.investi)} (familier ${prixAchatTexte(op.prixFamilier)} + nourriture ${formatKamas(op.plan.cout)})<br>
        Récupéré après taxe (${TAXE * 100}%) : ${formatKamas(op.vente * (1 - TAXE))}</p>
-    ${court ? `<div class="fam-coup-court"><strong>Coup court possible :</strong> niveau ${court.de} → ${court.a}, bénéfice ${formatKamas(court.benefice)}, marge ${(court.marge * 100).toFixed(1)}%</div>` : ''}
+    ${court ? `<div class="fam-coup-court"><strong>Coup court possible :</strong> niveau ${court.de} → ${court.a}, bénéfice ${formatKamas(court.benefice)}, marge ${margeTexte(court.marge)}</div>` : ''}
     <div id="fam-niveaux"></div>
     <div class="form-actions ${enCours && enCours.id === state.activeAchatId ? 'hidden' : ''}"><button type="button" class="primary-btn" id="fam-lancer-btn">${enCours ? "Reprendre l'opération en cours" : ventes.length ? 'Lancer une nouvelle opération' : 'Lancer cette opération'}</button></div>
     <div id="fam-guide-root"></div>
@@ -264,9 +315,7 @@ function renderNiveaux(root, familier, op, auMieux) {
   if (!lignes.length) return;
 
   const enregistrerPrix = (niveau, prix) => {
-    const existantes = familier.annonces.filter((a) => a.niveau === niveau);
-    const ids = existantes.length ? existantes.map((a) => a.id) : [uid()];
-    ids.forEach((id) => upsertById(state.data.familiersAnnonceOverrides, id, { niveau, prix }, { familierNom: familier.nom }));
+    poserPrix(familier, niveau, prix);
     scheduleSave();
     render();
   };
@@ -279,14 +328,14 @@ function renderNiveaux(root, familier, op, auMieux) {
 
   root.innerHTML = `<div class="fam-niveaux">
     <strong>Prix d'achat du familier</strong>
-    <p class="hint">Le moins cher en vente, sans capacité. Le niveau 0 est souvent le plus intéressant.</p>
+    <p class="hint">Le moins cher en vente, sans capacité. Le niveau 0 est souvent le plus intéressant. Mets 0 kama si tu l'as gagné.</p>
     <div class="fam-achat">
       <label>Niveau <input type="number" id="fam-achat-niveau" min="0" max="99" value="${de}"></label>
-      <label>Prix <input type="text" id="fam-achat-prix" value="${prixFamilier}" autocomplete="off"></label>
+      <label>Prix <input type="text" id="fam-achat-prix" value="${prixFamilier === GRATUIT ? 0 : prixFamilier}" autocomplete="off"></label>
       <button type="button" class="primary-btn" id="fam-achat-ok">Enregistrer</button>
       ${!achat && enVenteHdv.size > 2 ? `<button type="button" class="fam-lien" id="fam-achat-retirer">Niveau ${de} plus en vente</button>` : ''}
     </div>
-    ${!achat?.familierAchete && auMieux.de !== de ? `<p class="hint">Acheter au niveau ${auMieux.de} à ${formatKamas(auMieux.prixFamilier)} rapporterait ${op.de === de ? `${formatKamas(Math.round(auMieux.benefice - op.benefice))} de ` : ''}plus.<button type="button" class="fam-lien" id="fam-achat-mieux">Choisir le niveau ${auMieux.de}</button></p>` : ''}
+    ${!achat?.familierAchete && auMieux.de !== de ? `<p class="hint">Acheter au niveau ${auMieux.de} à ${prixAchatTexte(auMieux.prixFamilier)} rapporterait ${op.de === de ? `${formatKamas(Math.round(auMieux.benefice - op.benefice))} de ` : ''}plus.<button type="button" class="fam-lien" id="fam-achat-mieux">Choisir le niveau ${auMieux.de}</button></p>` : ''}
   </div>
   <div class="fam-niveaux">
     <strong>Jusqu'à quel niveau le monter ?</strong>
@@ -322,7 +371,7 @@ function renderNiveaux(root, familier, op, auMieux) {
     const { valeur, erreur } = parsePrix(prixAchat.value);
     if (erreur) { alert(erreur); return; }
     choisirAchat(niveau);
-    enregistrerPrix(niveau, valeur);
+    enregistrerPrix(niveau, valeur || GRATUIT);
   };
   // le prix affiché est celui de l'ancien niveau : le vider évite de l'enregistrer sur le nouveau
   $('#fam-achat-niveau', root).addEventListener('input', () => { prixAchat.value = ''; prixAchat.placeholder = 'son prix'; });
@@ -683,8 +732,8 @@ function renderEtapesSteps(root, achat, familier, plan, op) {
     </div>
     <div class="fam-step">
       <h4>2. Acheter le familier (après la nourriture)</h4>
-      <p>Prends le niveau ${achat.niveauAchat} <strong>le moins cher</strong> (${formatKamas(op.prixFamilier)} d'après tes prix).</p>
-      <p class="hint">Si le prix a monté : au-dessus de ${formatKamas(op.prixMaxFamilier)}, n'achète pas, ce ne serait plus assez rentable.</p>
+      ${op.prixFamilier === GRATUIT ? '<p>Tu l\'as déjà : rien à acheter, coche la case.</p>' : `<p>Prends le niveau ${achat.niveauAchat} <strong>le moins cher</strong> (${formatKamas(op.prixFamilier)} d'après tes prix).</p>
+      <p class="hint">Si le prix a monté : au-dessus de ${formatKamas(op.prixMaxFamilier)}, n'achète pas, ce ne serait plus assez rentable.</p>`}
       <label class="checkbox-field"><input type="checkbox" id="fam-fam-achete" ${achat.familierAchete ? 'checked' : ''}> Familier acheté</label>
     </div>
     <div class="fam-step">
