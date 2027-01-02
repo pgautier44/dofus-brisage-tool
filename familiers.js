@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20270102a';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20270102b';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
   choisirPlan, PRIX_CONFIRMES_MIN, avancement, comparerNiveaux, parseAnnonce, GRATUIT, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20270102a';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20270102a';
+} from './familiers-domain.mjs?v=20270102b';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20270102b';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -218,6 +218,8 @@ function marquerVendu(id) {
   upsertVente(id, { vendu: true, prixReel: valeur, dateVente: new Date().toISOString() });
 }
 
+let dernierFamilierMontre = null;
+
 function renderClassement() {
   const lignes = filteredClassement();
   $('#fam-classement-count').textContent = `${lignes.length} familier(s) classé(s)`;
@@ -246,6 +248,14 @@ function renderClassement() {
       saveUiState();
       render();
     }));
+  }
+
+  // amène le familier sélectionné à l'écran, seulement quand il change pour ne pas gêner le défilement
+  const active = $('.fam-row.active', list);
+  if (active && state.view === 'classement' && state.selectedFamilierNom !== dernierFamilierMontre) {
+    dernierFamilierMontre = state.selectedFamilierNom;
+    const ecart = active.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (ecart < 0 || ecart + active.offsetHeight > list.clientHeight) list.scrollTop += ecart - list.clientHeight / 2;
   }
 
   renderVerdict(lignes.find((l) => l.familier.nom === state.selectedFamilierNom));

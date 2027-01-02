@@ -508,3 +508,17 @@ describe('conseiller', () => {
     assert.equal(conseiller([o(100, 1000000, 1000000, 50000), o(80, 1000000, 500000, -10)]), null);
   });
 });
+
+describe('incertain', () => {
+  const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
+  const pretes = calcReadyResources(allEffectiveResources(catalogue.ressources, []));
+  const ligne = (annonces) => classement([{ nom: 'X', prixMoyen: 1000000, annonces }], pretes, catalogue.xpNiveaux)[0];
+
+  test('un prix niveau 100 douteux ne compte que si on vise le niveau 100', () => {
+    const base = [{ niveau: 0, prix: GRATUIT }, { niveau: 100, prix: 7598000 }];
+    assert.equal(ligne(base).incertain, true);
+    const avec80 = ligne([...base, { niveau: 80, prix: 1700000 }]);
+    assert.equal(avec80.operation.a, 80);
+    assert.equal(avec80.incertain, false);
+  });
+});
