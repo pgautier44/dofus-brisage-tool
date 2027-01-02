@@ -1,11 +1,11 @@
-import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20270102b';
+import { operations, aDecouvrir, prixMaxLot, MARGE_MIN, TAXE } from './familiers-calc.mjs?v=20270102c';
 import {
   normalizeNom, parsePrix, parseCollage, formatKamas,
   allEffectiveResources, calcReadyResources, effectiveFamiliers,
   seuilRepérageNiveau100, aRenseigner, aVerifier, classement, coupCourt,
-  choisirPlan, PRIX_CONFIRMES_MIN, avancement, comparerNiveaux, parseAnnonce, GRATUIT, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
-} from './familiers-domain.mjs?v=20270102b';
-import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20270102b';
+  choisirPlan, PRIX_CONFIRMES_MIN, avancement, comparerNiveaux, parseAnnonce, GRATUIT, annoncesReelles, sansAnnoncesInutiles, nourritureReutilisable, totalAchete, repas, LOT, SALE_STALE_MS,
+} from './familiers-domain.mjs?v=20270102c';
+import { loadFamiliersData, saveFamiliersData, markDeletedLocal, uid } from './familiers-storage.mjs?v=20270102c';
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -33,6 +33,7 @@ const state = {
   selectedFamilierNom: null,
   activeAchatId: null,
   resPage: 50,
+  niveauxPerso: {},
   filters: { search: '', bonus: '', type: '', budget: null, favoris: false },
   resFilters: { search: '', type: '', niveauMin: null, sort: 'nom' },
 };
@@ -150,10 +151,10 @@ const prixAchatTexte = (prix) => (prix === GRATUIT ? 'gratuit' : formatKamas(pri
 const margeTexte = (marge) => (marge > 10 ? 'plus de 1 000 %' : `${(marge * 100).toFixed(1)}%`);
 
 /** Enregistre un prix à un niveau, sans rafraîchir l'écran. */
-function poserPrix(familier, niveau, prix) {
+function poserPrix(familier, niveau, prix, monPrix = false) {
   const existantes = familier.annonces.filter((a) => a.niveau === niveau);
   const ids = existantes.length ? existantes.map((a) => a.id) : [uid()];
-  ids.forEach((id) => upsertById(state.data.familiersAnnonceOverrides, id, { niveau, prix }, { familierNom: familier.nom }));
+  ids.forEach((id) => upsertById(state.data.familiersAnnonceOverrides, id, { niveau, prix, monPrix }, { familierNom: familier.nom }));
 }
 
 $('#fam-ajouter-btn').addEventListener('click', () => {
@@ -269,7 +270,7 @@ function renderVerdict(ligne) {
   if (op.benefice < 0) { verdictClass = 'fam-verdict-a-eviter'; verdictTexte = 'À éviter'; }
   else if (op.marge < MARGE_MIN) { verdictClass = 'fam-verdict-trop-juste'; verdictTexte = 'Trop juste'; }
 
-  const toutesOps = operations(sansAnnoncesInutiles(familier), calcRes(), xpNiveaux());
+  const toutesOps = operations(sansAnnoncesInutiles(annoncesReelles(familier)), calcRes(), xpNiveaux());
   const court = coupCourt(toutesOps, op);
   const ventes = enVente(familier.nom);
   const enCours = state.data.familiersAchats.find((a) => a.familierNom === familier.nom && a.statut !== 'termine');
@@ -321,7 +322,7 @@ function renderNiveaux(root, familier, op, auMieux) {
   const achat = state.data.familiersAchats.find((a) => a.id === state.activeAchatId && a.familierNom === familier.nom);
   const de = achat ? achat.niveauAchat : op.de;
   const cible = achat ? achat.niveauCible : op.a;
-  const { lignes, meilleur, conseille, prixArret, termine, prixFamilier } = comparerNiveaux(familier, de, calcRes(), xpNiveaux(), new Map(allRes().map((r) => [r.nom, r])), achat);
+  const { lignes, meilleur, conseille, auDessus, prixArret, termine, prixFamilier } = comparerNiveaux(familier, de, calcRes(), xpNiveaux(), new Map(allRes().map((r) => [r.nom, r])), achat);
   if (!lignes.length) return;
 
   const enregistrerPrix = (niveau, prix) => {
@@ -333,6 +334,12 @@ function renderNiveaux(root, familier, op, auMieux) {
   let verdict = 'Aucun niveau rentable pour le moment';
   if (conseille) verdict = `Niveau conseillé : ${conseille.niveau}, bénéfice ${formatKamas(conseille.benefice)}`;
   else if (meilleur?.benefice > 0) verdict = `Meilleur niveau : ${meilleur.niveau}, mais trop juste (bénéfice ${formatKamas(meilleur.benefice)})`;
+
+  const plusHautHdv = Math.max(de, ...lignes.filter((l) => !l.monPrix).map((l) => l.niveau));
+  const perso = state.niveauxPerso[familier.nom];
+  const niveauxLibres = [...new Set([...[10, 20, 30, 40, 50, 60, 70, 80, 90, 100], ...lignes.filter((l) => l.monPrix).map((l) => l.niveau), ...(perso ? [perso] : [])])]
+    .filter((n) => n > plusHautHdv).sort((a, b) => a - b).map(auDessus).filter((l) => l.complet);
+  const monPrixA = (niveau) => lignes.find((l) => l.monPrix && l.niveau === niveau)?.prix;
 
   const enVenteHdv = new Set(familier.annonces.filter((a) => a.niveau != null && a.prix > 0).map((a) => a.niveau));
 
@@ -362,12 +369,24 @@ function renderNiveaux(root, familier, op, auMieux) {
     </div>
     ${lignes.map((l) => `<div class="fam-niveau-ligne ${l.niveau === cible ? 'fam-niveau-cible' : ''}">
       <span class="fam-niveau-nom">Niv. ${l.niveau}</span>
-      <span class="fam-niveau-prix">${formatKamas(l.prix)}</span>
+      <span class="fam-niveau-prix">${formatKamas(l.prix)}${l.monPrix ? '<br><small>ton prix</small>' : ''}</span>
       <span class="fam-niveau-resultat">${l.battuPar != null ? `ignoré : le ${l.battuPar} est moins cher` : l.benefice == null ? 'pas assez de ressources connues' : `<strong>${formatKamas(l.benefice)}</strong> de bénéfice <span class="hint">(nourriture ${formatKamas(Math.round(l.nourriture))})</span>`}${l === conseille ? ' <span class="badge fam-badge-achete">conseillé</span>' : l === meilleur && l.benefice > 0 ? ' <span class="badge fam-badge-deja-pris">plus gros bénéfice</span>' : ''}</span>
       ${l.niveau === cible ? '<span class="hint">visé</span>' : achat && l.benefice != null ? `<button type="button" class="secondary-btn" data-viser="${l.niveau}">Viser</button>` : ''}
       <button type="button" class="fam-lien" data-retirer="${l.niveau}" title="Plus en vente" aria-label="Retirer le niveau ${l.niveau}">✕</button>
     </div>`).join('')}
-  </div>`;
+  </div>
+  ${niveauxLibres.length ? `<div class="fam-niveaux">
+    <strong>Viser plus haut que l'HDV (niveau ${plusHautHdv})</strong>
+    <p class="hint">Personne ne vend au-dessus : tu fixes ton prix. Mais rien ne garantit qu'un acheteur le paiera.</p>
+    ${niveauxLibres.map((l) => `<div class="fam-niveau-ligne ${l.niveau === cible ? 'fam-niveau-cible' : ''}">
+      <span class="fam-niveau-nom">Niv. ${l.niveau}</span>
+      <span class="fam-niveau-resultat">vaut le coup à partir de <strong>${formatKamas(l.prixMini)}</strong> <span class="hint">(nourriture ${formatKamas(Math.round(l.nourriture))})</span></span>
+      <input type="text" data-mon-prix="${l.niveau}" value="${monPrixA(l.niveau) ?? ''}" placeholder="ton prix" autocomplete="off" aria-label="Ton prix de vente au niveau ${l.niveau}">
+      <button type="button" class="secondary-btn" data-viser-haut="${l.niveau}">${l.niveau === cible ? 'Changer le prix' : 'Viser'}</button>
+    </div>`).join('')}
+    <div class="fam-niveau-ligne"><label>Un autre niveau <input type="number" id="fam-niveau-perso" min="${plusHautHdv + 1}" max="100" value="${perso ?? ''}"></label>
+      <button type="button" class="secondary-btn" id="fam-niveau-perso-ok">Voir</button></div>
+  </div>` : ''}`;
 
   const prixAchat = $('#fam-achat-prix', root);
   const choisirAchat = (niveau) => {
@@ -405,9 +424,32 @@ function renderNiveaux(root, familier, op, auMieux) {
   if (focusSaisieAnnonce) { focusSaisieAnnonce = false; saisie.focus({ preventScroll: true }); }
 
   $$('[data-viser]', root).forEach((btn) => btn.addEventListener('click', () => upsertAchat(achat.id, { niveauCible: Number(btn.dataset.viser) })));
+  const viserHaut = (niveau) => {
+    const { valeur, erreur } = parsePrix($(`[data-mon-prix="${niveau}"]`, root).value);
+    if (erreur || !valeur) { alert(erreur === 'Prix vide' || !valeur ? `Mets le prix auquel tu veux le vendre au niveau ${niveau}.` : erreur); return; }
+    const enCours = achat || state.data.familiersAchats.find((a) => a.familierNom === familier.nom && a.statut !== 'termine');
+    const id = enCours?.id ?? uid();
+    poserPrix(familier, niveau, valeur, true);
+    upsertById(state.data.familiersAchats, id, enCours ? { niveauCible: niveau }
+      : { familierNom: familier.nom, niveauAchat: de, niveauCible: niveau, nourritureAchetee: {}, familierAchete: false, statut: 'prix' }, { createdAt: new Date().toISOString() });
+    state.activeAchatId = id;
+    saveUiState();
+    scheduleSave();
+    render();
+  };
+  $$('[data-viser-haut]', root).forEach((btn) => btn.addEventListener('click', () => viserHaut(Number(btn.dataset.viserHaut))));
+  $$('[data-mon-prix]', root).forEach((input) => input.addEventListener('keydown', (e) => { if (e.key === 'Enter') viserHaut(Number(input.dataset.monPrix)); }));
+  const voirNiveau = () => {
+    const niveau = Number($('#fam-niveau-perso', root).value);
+    if (!Number.isInteger(niveau) || niveau <= plusHautHdv || niveau > 100) { alert(`Le niveau doit être entre ${plusHautHdv + 1} et 100.`); return; }
+    state.niveauxPerso[familier.nom] = niveau;
+    render();
+  };
+  $('#fam-niveau-perso-ok', root)?.addEventListener('click', voirNiveau);
+  $('#fam-niveau-perso', root)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') voirNiveau(); });
   $$('[data-retirer]', root).forEach((btn) => btn.addEventListener('click', () => {
     const niveau = Number(btn.dataset.retirer);
-    if (lignes.length < 2) { alert("Ajoute d'abord une autre annonce."); return; }
+    if (!lignes.some((l) => !l.monPrix && l.niveau !== niveau)) { alert("Ajoute d'abord une autre annonce."); return; }
     if (achat && niveau === cible) { alert("C'est le niveau visé : vise d'abord un autre niveau."); return; }
     enregistrerPrix(niveau, 0);
   }));
@@ -564,7 +606,7 @@ function renderGuide(root, achat, familier) {
   const resByNomAvant = new Map(allRes().map((r) => [r.nom, r]));
   const acquis = xpDejaAcquis(achat, resByNomAvant);
   const besoin = Math.max(0, besoinTotal - acquis);
-  const ops = operations(familier, calcRes(), xpNiveaux());
+  const ops = operations(annoncesReelles(familier, achat.niveauCible), calcRes(), xpNiveaux());
   const opEstimee = ops.find((o) => o.de === achat.niveauAchat && o.a === achat.niveauCible) || ops[0];
   const calculerPlan = () => choisirPlan({
     besoin, ressources: calcRes(), achetes: achat.nourritureAchetee || {}, resByNom: resByNomAvant,

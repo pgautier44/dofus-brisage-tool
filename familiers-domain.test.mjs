@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { operations } from './familiers-calc.mjs';
-import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT, choisirPlan, avancement, PRIX_CONFIRMES_MIN, GRATUIT, conseiller } from './familiers-domain.mjs';
+import { parsePrix, parseCollage, normalizeNom, allEffectiveResources, calcReadyResources, effectiveFamiliers, formatKamas, aVerifier, classement, planAvecAchats, comparerNiveaux, parseAnnonce, sansAnnoncesInutiles, nourritureReutilisable, repas, LOT, choisirPlan, avancement, PRIX_CONFIRMES_MIN, GRATUIT, conseiller, annoncesReelles } from './familiers-domain.mjs';
 
 describe('parsePrix', () => {
   const cas = [
@@ -520,5 +520,40 @@ describe('incertain', () => {
     const avec80 = ligne([...base, { niveau: 80, prix: 1700000 }]);
     assert.equal(avec80.operation.a, 80);
     assert.equal(avec80.incertain, false);
+  });
+});
+
+describe('viser plus haut que l\'HDV', () => {
+  const catalogue = JSON.parse(readFileSync(new URL('./data/catalogue-familiers.json', import.meta.url)));
+  const toutes = allEffectiveResources(catalogue.ressources, []);
+  const pretes = calcReadyResources(toutes);
+  const parNom = new Map(toutes.map((r) => [r.nom, r]));
+  const hdv = [[0, GRATUIT], [51, 650000], [54, 780000], [55, 799000], [62, 1000000]].map(([niveau, prix]) => ({ niveau, prix }));
+  const avec = (...miens) => ({ nom: 'X', annonces: [...hdv, ...miens.map(([niveau, prix]) => ({ niveau, prix, monPrix: true }))] });
+  const comparer = (f) => comparerNiveaux(f, 0, pretes, catalogue.xpNiveaux, parNom);
+
+  test('donne le prix à partir duquel chaque niveau vaut le coup', () => {
+    const { auDessus, conseille } = comparer(avec());
+    assert.equal(conseille.niveau, 62);
+    const [n70, n80, n100] = [70, 80, 100].map((n) => auDessus(n).prixMini);
+    assert.ok(1000000 < n70 && n70 < n80 && n80 < n100);
+    const l80 = comparer(avec([80, n80])).lignes.find((l) => l.niveau === 80);
+    assert.ok(l80.benefice > conseille.benefice);
+  });
+
+  test('un prix fixé par le joueur ne change ni le conseil, ni le classement, ni les vraies annonces', () => {
+    const f = avec([80, 900000], [100, 50000000]);
+    const r = comparer(f);
+    assert.equal(r.conseille.niveau, 62);
+    assert.equal(r.meilleur.niveau, 62);
+    assert.equal(r.lignes.find((l) => l.niveau === 62).battuPar, null);
+    assert.deepEqual(r.lignes.filter((l) => l.monPrix).map((l) => l.niveau), [100, 80]);
+    assert.equal(classement([f], pretes, catalogue.xpNiveaux)[0].operation.a, 62);
+  });
+
+  test("l'opération visée utilise le prix fixé", () => {
+    const f = annoncesReelles(avec([80, 2500000], [90, 1]), 80);
+    const op = operations(f, pretes, catalogue.xpNiveaux).find((o) => o.de === 0 && o.a === 80);
+    assert.equal(op.vente, 2499999);
   });
 });

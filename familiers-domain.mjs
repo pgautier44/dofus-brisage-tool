@@ -1,7 +1,7 @@
 // Logique "métier" entre le catalogue (lecture seule) et les overrides utilisateur
 // (familiers-storage.mjs) : fusion, parsing de prix/collage, repérage, classement.
 // S'appuie sur familiers-calc.mjs pour tout calcul de rentabilité.
-import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20270102b';
+import { operations, planNourriture, prixVenteMinimum, coutXp, TAXE, MARGE_MIN } from './familiers-calc.mjs?v=20270102c';
 
 export const EXPIRY_MS = 24 * 60 * 60 * 1000; // confirmation / indisponible / stock : 24h
 export const STALE_PRICE_MS = 3 * 24 * 60 * 60 * 1000; // prix de familier "à revérifier" après 3 jours
@@ -114,6 +114,12 @@ export function calcReadyResources(allResources) {
 
 // ---------- Familiers : fusion catalogue + overrides ----------
 
+/** Sans les prix que le joueur compte fixer lui-même (monPrix), qui ne sont pas des annonces de l'HDV ;
+ *  celui du niveau `saufNiveau`, s'il est visé, est gardé. */
+export function annoncesReelles(familier, saufNiveau = null) {
+  return { ...familier, annonces: familier.annonces.filter((a) => !a.monPrix || a.niveau === saufNiveau) };
+}
+
 /** Annonces effectives d'un familier : celles du catalogue (id stable `${nom}#${index}`)
  *  avec d'éventuelles corrections (ex: remplir un niveau null), plus celles ajoutées par
  *  l'utilisateur. */
@@ -123,9 +129,9 @@ export function effectiveAnnonces(familier, annonceOverrides) {
     const id = `${familier.nom}#${idx}`;
     const o = overridesById.get(id);
     overridesById.delete(id);
-    return { id, niveau: o?.niveau ?? a.niveau, prix: o?.prix ?? a.prix, source: o ? 'modifiee' : 'catalogue' };
+    return { id, niveau: o?.niveau ?? a.niveau, prix: o?.prix ?? a.prix, monPrix: !!o?.monPrix, source: o ? 'modifiee' : 'catalogue' };
   });
-  const ajoutees = [...overridesById.values()].map((o) => ({ id: o.id, niveau: o.niveau, prix: o.prix, source: 'manuel' }));
+  const ajoutees = [...overridesById.values()].map((o) => ({ id: o.id, niveau: o.niveau, prix: o.prix, monPrix: !!o.monPrix, source: 'manuel' }));
   return [...base, ...ajoutees];
 }
 
@@ -239,7 +245,7 @@ export function classement(familiers, ressources, xpNiveaux, now = Date.now()) {
   for (const familier of familiers) {
     // Toutes les opérations (pas seulement celles qui achètent au niveau 0) : il n'y a pas
     // toujours un exemplaire en vente exactement au niveau 0 sur l'HDV.
-    const ops = operations(sansAnnoncesInutiles(familier), ressources, xpNiveaux).map((o) => ({ ...o, surcout: surcoutProbable(o.plan) }));
+    const ops = operations(sansAnnoncesInutiles(annoncesReelles(familier)), ressources, xpNiveaux).map((o) => ({ ...o, surcout: surcoutProbable(o.plan) }));
     ops.sort((a, b) => b.benefice - a.benefice);
     const parAchat = [...new Set(ops.map((o) => o.de))].map((de) => {
       const depuis = ops.filter((o) => o.de === de);
@@ -312,11 +318,13 @@ export function parseAnnonce(texte) {
  * Compare les niveaux de revente en vente à l'HDV, depuis le niveau `de`. Les ressources
  * déjà achetées servent d'abord, et seules celles réellement données sont comptées : le surplus
  * reste utilisable pour un autre familier.
+ * auDessus(niveau) : coût et prix de vente à partir duquel monter plus haut que l'HDV vaut le coup.
  * prixArret : sous ce prix, même avec une nourriture gratuite, aucune annonce ne peut faire mieux.
  */
 export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, achat = {}) {
   const annonces = familier.annonces.filter((a) => a.niveau != null && a.prix > 0);
-  const auDepart = annonces.filter((a) => a.niveau === de).map((a) => a.prix);
+  const reelles = annonces.filter((a) => !a.monPrix);
+  const auDepart = reelles.filter((a) => a.niveau === de).map((a) => a.prix);
   if (!auDepart.length) return { lignes: [], meilleur: null, prixArret: null, termine: false };
   const prixFamilier = Math.min(...auDepart);
   const disponibles = totalAchete(achat);
@@ -325,19 +333,31 @@ export function comparerNiveaux(familier, de, ressources, xpNiveaux, resByNom, a
     return r.prixLot > 0 && r.lot > 0 ? (quantite * r.prixLot) / r.lot : 0;
   };
   const niveaux = [...new Set(annonces.map((a) => a.niveau))].filter((n) => n > de).sort((a, b) => b - a);
-  const lignes = niveaux.map((niveau) => {
+  const couts = (niveau) => {
     const { lignes: donnees, manque } = repas(de, niveau, disponibles, resByNom, xpNiveaux);
     const plan = planNourriture(manque, ressources);
     const nourriture = plan.cout + donnees.reduce((t, l) => t + valeur(l), 0);
-    const prix = Math.min(...annonces.filter((a) => a.niveau === niveau).map((a) => a.prix));
-    const concurrent = annonces.filter((a) => a.niveau > niveau && a.prix <= prix).sort((a, b) => a.prix - b.prix)[0] || null;
-    const investi = prixFamilier + nourriture;
-    const benefice = plan.complet && !concurrent ? (prix - 1) * (1 - TAXE) - investi : null;
-    return { niveau, prix, nourriture, investi, benefice, surcout: surcoutProbable(plan), rentable: benefice != null && benefice / investi >= MARGE_MIN, battuPar: concurrent?.niveau ?? null };
+    return { niveau, nourriture, investi: prixFamilier + nourriture, surcout: surcoutProbable(plan), complet: plan.complet };
+  };
+  const lignes = niveaux.map((niveau) => {
+    const c = couts(niveau);
+    const enVente = reelles.filter((a) => a.niveau === niveau);
+    const prix = Math.min(...(enVente.length ? enVente : annonces.filter((a) => a.niveau === niveau)).map((a) => a.prix));
+    const concurrent = reelles.filter((a) => a.niveau > niveau && a.prix <= prix).sort((a, b) => a.prix - b.prix)[0] || null;
+    const benefice = c.complet && !concurrent ? (prix - 1) * (1 - TAXE) - c.investi : null;
+    return { ...c, prix, monPrix: !enVente.length, benefice, rentable: benefice != null && benefice / c.investi >= MARGE_MIN, battuPar: concurrent?.niveau ?? null };
   });
-  const meilleur = lignes.filter((l) => l.benefice != null).sort((a, b) => b.benefice - a.benefice)[0] || null;
+  const surHdv = lignes.filter((l) => !l.monPrix);
+  const meilleur = surHdv.filter((l) => l.benefice != null).sort((a, b) => b.benefice - a.benefice)[0] || null;
+  const conseille = conseiller(surHdv);
+  const auDessus = (niveau) => {
+    const c = couts(niveau);
+    const investi = c.investi + c.surcout;
+    const gainVise = conseille ? conseille.benefice - conseille.surcout + RENDEMENT_MIN * Math.max(0, investi - conseille.investi - conseille.surcout) : 0;
+    return { ...c, prixMini: c.complet ? Math.ceil((investi + Math.max(gainVise, MARGE_MIN * investi)) / (1 - TAXE)) + 1 : null };
+  };
   const prixArret = Math.floor((Math.max(0, meilleur?.benefice ?? 0) + prixFamilier) / (1 - TAXE)) + 1;
-  return { lignes, meilleur, conseille: conseiller(lignes), prixArret, prixFamilier, termine: lignes.some((l) => l.prix <= prixArret) };
+  return { lignes, meilleur, conseille, auDessus, prixArret, prixFamilier, termine: surHdv.some((l) => l.prix <= prixArret) };
 }
 
 /** Quantités achetées pour une opération, lignes cochées et achats partiels confondus. */
